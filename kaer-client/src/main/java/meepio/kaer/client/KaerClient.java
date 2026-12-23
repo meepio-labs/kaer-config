@@ -383,6 +383,12 @@ public final class KaerClient implements AutoCloseable {
             report();
             return;
         }
+        // 已装入快照与目标摘要相同时，正文内容完全一致。此时只采纳新的目标元数据，
+        // 跳过 GetSnapshot 网络拉取，也不重新解析配置或触发业务变更通知。
+        if (values.containsKey(dataSetId) && Targets.sameContent(existing, t)) {
+            adoptTarget(dataSetId, t);
+            return;
+        }
         try {
             Wire.Snapshot snap;
             try {
@@ -407,6 +413,29 @@ public final class KaerClient implements AutoCloseable {
         }
         report();
     }
+
+    /**
+     * 在内容摘要未变化时采纳服务端下发的新目标元数据。
+     *
+     * <p>版本号、站点代次或计划修订可能变化，但只要 SHA-256 与当前已装入内容一致，
+     * 就无需重复拉取和解析整集配置。这里仅推进目标与上报状态，不替换业务快照视图。</p>
+     */
+    private synchronized void adoptTarget(String dataSetId, Wire.Target target) {
+        if (closed) return;
+        active.put(dataSetId, target);
+        fetched.put(dataSetId, target.getVersion());
+        Progress progress = this.progress.get(dataSetId);
+        progress.load = ConfigHealth.LoadState.LOADED;
+        errors.remove(dataSetId);
+        // 正文未变化时不会产生新的业务回调；若当前没有等待发送的基线或已失败通知，
+        // 业务侧已经与这份相同内容保持一致，可同步推进已通知版本以维持运行期健康语义。
+        if (!notificationPending(dataSetId, progress) && progress.notifyError.isEmpty()) {
+            progress.notified = target.getVersion();
+        }
+        if (active.keySet().containsAll(requiredDataSetIds)) ready.complete(null);
+        report();
+    }
+
     /** 固定诊断码可安全上报，避免携带配置正文或用户异常消息。 */
     private static final class SnapshotValidationException extends IOException {
         SnapshotValidationException(String code) { super(code); }

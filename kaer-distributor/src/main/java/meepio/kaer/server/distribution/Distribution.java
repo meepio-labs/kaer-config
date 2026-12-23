@@ -860,7 +860,8 @@ public class Distribution implements ServerInterceptor {
          * 向客户端发送单个目标。
          *
          * <p>同一连接在同一时刻只有一个分发任务，但取消回调和上游关闭仍可能并发发生，
-         * 因此所有下行写入通过 sendLock 串行化；发送前重新检查连接状态、订阅关系、去重信息和流可写状态。</p>
+         * 因此所有下行写入通过 sendLock 串行化；发送前重新检查连接状态、订阅关系、去重信息和流可写状态。
+         * 去重只比较真正影响投递的身份字段，忽略仅由暂停、恢复等控制面操作产生的 revision 变化。</p>
          */
         private SendOutcome sendTarget(String dataSetId, Wire.Target target) {
             synchronized (sendLock) {
@@ -869,7 +870,7 @@ public class Distribution implements ServerInterceptor {
                     if (closed) return SendOutcome.STOP;
                     if (!subscribed.contains(dataSetId)) return SendOutcome.SKIP;
                     Wire.Target previous = sent.get(dataSetId);
-                    if (target == null || Objects.equals(previous, target)) return SendOutcome.SKIP;
+                    if (target == null || Targets.sameDelivery(previous, target)) return SendOutcome.SKIP;
                 }
                 ServerCallStreamObserver<?> downstream = (ServerCallStreamObserver<?>) out;
                 if (!downstream.isReady()) {

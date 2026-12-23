@@ -930,6 +930,69 @@ public class ReleaseIntegrationTest {
             }
         }
     }
+    /** 暂停与恢复只冻结扩量，不改变任何实例目标，因此不应追加分发游标触发全量核对。 */
+    @Test public void pauseAndResumeDoNotAppendDistributionChange() throws Exception {
+        SpringApplication app = new SpringApplication(KaerServer.class);
+        app.setWebApplicationType(WebApplicationType.NONE);
+        try (ConfigurableApplicationContext ctx = app.run("--kaer.release.local-only=true", "--kaer.grpc.port=0",
+                "--kaer.clients=" + SCOPE + "=" + TOKEN, "--kaer.admins=" + SCOPE + "=" + UUID.randomUUID(),
+                "--spring.datasource.url=jdbc:h2:mem:" + UUID.randomUUID())) {
+            ReleaseService releases = ctx.getBean(ReleaseService.class);
+            meepio.kaer.storage.mapper.ReleaseMapper mapper = ctx.getBean(meepio.kaer.storage.mapper.ReleaseMapper.class);
+            String dataSetId = "pause-resume";
+            releases.change(SCOPE, dataSetId, publish(0, "3"));
+            ReleaseCommand gray = publish(1, "5");
+            gray.percentage = 50;
+            releases.change(SCOPE, dataSetId, gray);
+            long before = mapper.latestChangeId();
+
+            ReleaseCommand pause = publish(2, "");
+            pause.action = "pause";
+            releases.change(SCOPE, dataSetId, pause);
+            assertEquals(before, mapper.latestChangeId());
+
+            ReleaseCommand resume = publish(3, "");
+            resume.action = "resume";
+            releases.change(SCOPE, dataSetId, resume);
+            assertEquals(before, mapper.latestChangeId());
+
+            ReleaseCommand expand = publish(4, "");
+            expand.action = "expand";
+            expand.percentage = 80;
+            releases.change(SCOPE, dataSetId, expand);
+            assertTrue(mapper.latestChangeId() > before);
+        }
+    }
+
+    /** 重新发布相同正文只改变目标版本，客户端按摘要复用已装入快照，不应重复调用 GetSnapshot。 */
+    @Test public void sameDigestTargetSkipsSnapshotFetch() throws Exception {
+        Path cache = Files.createTempDirectory("kaer-same-digest-");
+        SpringApplication app = new SpringApplication(KaerServer.class);
+        app.setWebApplicationType(WebApplicationType.NONE);
+        try (ConfigurableApplicationContext ctx = app.run("--kaer.release.local-only=true", "--kaer.grpc.port=0",
+                "--kaer.clients=" + SCOPE + "=" + TOKEN, "--kaer.admins=" + SCOPE + "=" + UUID.randomUUID(),
+                "--spring.datasource.url=jdbc:h2:mem:" + UUID.randomUUID())) {
+            ReleaseService releases = ctx.getBean(ReleaseService.class);
+            String dataSetId = "same-digest";
+            releases.change(SCOPE, dataSetId, publish(0, "3"));
+            String address = "127.0.0.1:" + ctx.getBean(Distribution.class).listeningPort();
+            io.micrometer.prometheus.PrometheusMeterRegistry registry =
+                    ctx.getBean(io.micrometer.prometheus.PrometheusMeterRegistry.class);
+            try (KaerClient client = new KaerClient(new DirectEndpoints(address), TOKEN, "same-digest", false, cache)) {
+                client.subscribe(dataSetId);
+                client.start(5000, 0);
+                KaerConfig config = client.getConfig(dataSetId);
+                assertEquals(1L, config.health().installedVersion);
+                double fetches = registry.get("kaer.distribution.snapshot.fetches").counter().count();
+
+                releases.change(SCOPE, dataSetId, publish(1, "3"));
+                await(() -> config.health().installedVersion == 2 && config.health().isHealthy());
+                assertEquals(fetches, registry.get("kaer.distribution.snapshot.fetches").counter().count(), 0.0);
+                assertEquals("3", config.getString("timeout", null));
+            }
+        }
+    }
+
     /** 装配用于验证注解绑定和监听回调的业务 Bean。 */
     @org.springframework.boot.autoconfigure.EnableAutoConfiguration(exclude = org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration.class)
     static class ConsumerConfig {
