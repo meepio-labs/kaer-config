@@ -35,12 +35,12 @@ import org.slf4j.LoggerFactory;
  * <p>Watch 双向流负责向在线实例发送目标版本，GetSnapshot 单独提供实例获准读取的全量快照内容。
  * 分发链路按以下职责拆分，避免数据库查询和慢连接阻塞订阅管理：</p>
  * <ol>
- *   <li>轮询线程只读取 target_change 增量游标，失效本地计划缓存并标记待刷新连接；</li>
+ *   <li>轮询线程只读取本节点订阅工作空间内的 target_change 增量，失效本地计划缓存并标记待刷新连接；</li>
  *   <li>目标计划按工作空间和配置集缓存，同一配置集下的所有连接共享一次数据库查询结果；</li>
  *   <li>有界分发线程池异步执行目标计算和下行通知，单个连接每轮只处理有限数量的配置集；</li>
  *   <li>下行写入使用独立发送锁，订阅状态使用连接对象锁，避免 gRPC 写入阻塞状态更新；</li>
  *   <li>实例报告异步合并持久化，gRPC 上行回调线程不等待数据库事务；</li>
- *   <li>分发线程池满时进入有界消费的背压重试队列，全量核对按滚动队列分批执行。</li>
+ *   <li>分发线程池满时进入有界消费的背压重试队列，全量核对按配置集订阅键滚动分批执行。</li>
  * </ol>
  */
 @Component
@@ -68,8 +68,14 @@ public class Distribution implements ServerInterceptor {
     private final ConcurrentLinkedQueue<Watch> retryQueue = new ConcurrentLinkedQueue<>();
     /** 重试队列去重集合，确保同一条连接最多排队一次，避免重复占用队列容量。 */
     private final Set<Watch> retryQueued = ConcurrentHashMap.newKeySet();
-    /** 滚动全量核对待处理连接队列，每轮只消费有限数量，避免一次唤醒全部在线连接。 */
-    private final ConcurrentLinkedQueue<Watch> reconcileQueue = new ConcurrentLinkedQueue<>();
+    /** 滚动全量核对待处理的配置集订阅键队列，每轮只消费有限数量，同一配置集的所有连接共享一次核对。 */
+    private final ConcurrentLinkedQueue<String> reconcileQueue = new ConcurrentLinkedQueue<>();
+    /** 全量核对队列当前长度，避免每秒对 ConcurrentLinkedQueue 做 O(n) 遍历计数。 */
+    private final AtomicInteger reconcileQueueSize = new AtomicInteger();
+    /** 本节点各工作空间当前活跃的配置集订阅键数量；增量扫描只查询这些工作空间，归零后释放计划缓存。 */
+    private final ConcurrentHashMap<String, Integer> activeScopes = new ConcurrentHashMap<>();
+    /** 保护订阅索引与工作空间计数的联合更新，保证索引增删、订阅键计数和工作空间计数保持一致。 */
+    private final Object subscriptionLock = new Object();
     /** 单线程调度器负责增量轮询 target_change 和低频全量核对，避免多线程同时维护游标。 */
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(runnable -> {
         Thread thread = new Thread(runnable, "kaer-distribution-poll");
@@ -112,7 +118,7 @@ public class Distribution implements ServerInterceptor {
     @Value("${kaer.distribution.flush-batch-size:32}") int flushBatchSize = 32;
     /** 单轮轮询最多从背压重试队列取出的连接数。 */
     @Value("${kaer.distribution.retry-batch-size:128}") int retryBatchSize = 128;
-    /** 单轮轮询最多从滚动全量核对队列处理的连接数。 */
+    /** 单轮轮询最多从滚动全量核对队列处理的配置集订阅键数量。 */
     @Value("${kaer.distribution.reconcile-batch-size:128}") int reconcileBatchSize = 128;
     /** 异步持久化实例报告的线程数，避免数据库慢事务阻塞连接上行处理。 */
     @Value("${kaer.distribution.report-threads:2}") int reportThreads = 2;
@@ -209,6 +215,8 @@ public class Distribution implements ServerInterceptor {
         retryQueue.clear();
         retryQueued.clear();
         reconcileQueue.clear();
+        reconcileQueueSize.set(0);
+        activeScopes.clear();
         // 已提交的报告任务允许在短时间窗口内完成落库，关闭后不再调度新的报告任务。
         ThreadPoolExecutor reports = reportExecutor;
         if (reports != null) {
@@ -222,6 +230,7 @@ public class Distribution implements ServerInterceptor {
         }
         metrics.setDispatchQueue(0);
         metrics.setRetryQueue(0);
+        metrics.setReconcileQueue(0);
         metrics.setChangeCursor(changeCursor);
     }
 
@@ -314,8 +323,10 @@ public class Distribution implements ServerInterceptor {
                 LOG.warn("incremental target change scan failed", e);
             }
             long now = System.currentTimeMillis();
-            // 上一轮滚动核对尚未结束时暂不开启新一轮，避免在线规模大时队列被反复清空导致尾部连接长期轮不到。
-            if (now - lastReconcileAt >= Math.max(pollMillis, reconcileMillis) && reconcileQueue.isEmpty()) {
+            // 无在线订阅时无需做全量核对；上一轮尚未结束时也不开启新一轮，避免队列被反复清空导致尾部订阅键长期轮不到。
+            if (!subscribers.isEmpty()
+                    && now - lastReconcileAt >= Math.max(pollMillis, reconcileMillis)
+                    && reconcileQueue.isEmpty()) {
                 lastReconcileAt = now;
                 // 全量核对同时失效计划缓存，兜底漏消费变更或外部直接改库导致的缓存漂移。
                 plans.invalidateAll();
@@ -334,15 +345,32 @@ public class Distribution implements ServerInterceptor {
     }
 
     /**
-     * 按自增游标读取 target_change，并把变更映射为对应订阅的待刷新标记。
+     * 按自增游标读取本节点订阅工作空间内的 target_change，并把变更映射为对应订阅的待刷新标记。
      *
-     * <p>单批内先按工作空间和配置集去重，避免同一配置集的一串变更触发重复缓存失效和多次唤醒；
-     * 每批最多消费 500 条，单轮最多消费 20 批，防止积压时长期占用调度线程。</p>
+     * <p>无在线订阅时不查询变更明细，只把游标推进到当前最大 ID；有订阅时只查询活跃工作空间，
+     * 避免每个分发节点每秒扫描与自己无关的变更行。单批内先按工作空间和配置集去重，避免同一配置集
+     * 的一串变更触发重复缓存失效和多次唤醒；每批最多消费 500 条，单轮最多消费 20 批，
+     * 防止积压时长期占用调度线程。</p>
      */
     private void drainChanges() {
         for (int batch = 0; batch < MAX_CHANGE_BATCHES_PER_POLL; batch++) {
-            List<Map<String, Object>> rows = releases.changesAfter(changeCursor);
-            if (rows == null || rows.isEmpty()) return;
+            if (subscribers.isEmpty()) {
+                advanceCursorToLatest();
+                return;
+            }
+            List<String> scopes = new ArrayList<>(activeScopes.keySet());
+            if (scopes.isEmpty()) {
+                advanceCursorToLatest();
+                return;
+            }
+            // 先固定本轮上界，本批只处理该上界之前的数据，扫描完成后安全推进到上界，期间新增变更留给下一轮。
+            long upTo = releases.latestChangeId();
+            if (upTo <= changeCursor) return;
+            List<Map<String, Object>> rows = releases.changesBetween(changeCursor, upTo, scopes);
+            if (rows == null || rows.isEmpty()) {
+                changeCursor = upTo;
+                return;
+            }
             long max = changeCursor;
             Set<String> wildcardScopes = new LinkedHashSet<>();
             Map<String, Set<String>> changedByScope = new LinkedHashMap<>();
@@ -376,8 +404,18 @@ public class Distribution implements ServerInterceptor {
             }
             changeCursor = max;
             metrics.changesConsumed(rows.size());
-            if (rows.size() < CHANGE_BATCH_SIZE) return;
+            // 未取满一批说明 (changeCursor, upTo] 内本节点相关的变更已全部消费，可把游标推进到上界。
+            if (rows.size() < CHANGE_BATCH_SIZE) {
+                changeCursor = upTo;
+                return;
+            }
         }
+    }
+
+    /** 本节点没有在线订阅时跳过明细扫描，只把游标推进到当前最大变更 ID。 */
+    private void advanceCursorToLatest() {
+        long latest = releases.latestChangeId();
+        if (latest > changeCursor) changeCursor = latest;
     }
 
     /**
@@ -406,21 +444,37 @@ public class Distribution implements ServerInterceptor {
         }
     }
 
-    /** 清空上一轮残余并记录当前全部在线连接，开始一轮滚动全量核对。 */
+    /** 清空上一轮残余并按当前配置集订阅键开始一轮滚动全量核对。 */
     private void beginReconcileRound() {
         reconcileQueue.clear();
-        reconcileQueue.addAll(watches);
+        int queued = 0;
+        for (String key : subscribers.keySet()) {
+            reconcileQueue.offer(key);
+            queued++;
+        }
+        reconcileQueueSize.set(queued);
     }
 
-    /** 从滚动核对队列取出有限数量连接，标记其全部订阅待刷新，避免一次遍历全部连接。 */
+    /** 从滚动核对队列取出有限数量配置集订阅键，共享核对并标记该配置集下的全部连接。 */
     private void drainReconcileBatch() {
         int limit = Math.max(1, reconcileBatchSize);
         for (int i = 0; i < limit && !stopped.get(); i++) {
-            Watch watch = reconcileQueue.poll();
-            if (watch == null) return;
-            // 核对队列排入后连接可能已经关闭，跳过已移除的流避免无意义调度。
-            if (!watches.contains(watch)) continue;
-            watch.markAllPending();
+            String key = reconcileQueue.poll();
+            if (key == null) {
+                reconcileQueueSize.set(0);
+                return;
+            }
+            reconcileQueueSize.updateAndGet(value -> Math.max(0, value - 1));
+            // 配置集标识不允许包含斜杠，因此按最后一个分隔符可还原工作空间与配置集。
+            int separator = key.lastIndexOf('/');
+            if (separator <= 0 || separator >= key.length() - 1) continue;
+            // 排队后订阅可能已经全部关闭，跳过无订阅配置集避免无意义查询。
+            if (!subscribers.containsKey(key)) continue;
+            String scope = key.substring(0, separator);
+            String dataSetId = key.substring(separator + 1);
+            // 先失效缓存再标记，保证核对批次读取数据库最新计划；同一配置集下的所有连接共享这次查询。
+            plans.invalidate(scope, dataSetId);
+            markDataSetPending(scope, dataSetId);
         }
     }
 
@@ -444,27 +498,54 @@ public class Distribution implements ServerInterceptor {
         metrics.setRetryQueue(retryQueue.size());
     }
 
-    /** 以常数时间刷新调度队列、重试队列和变更游标仪表，不再每秒全量遍历在线连接。 */
+    /** 以常数时间刷新调度队列、重试队列、全量核对队列和变更游标仪表，不再每秒全量遍历在线连接。 */
     private void updateSchedulerMetrics() {
         ThreadPoolExecutor pool = dispatch;
         metrics.setDispatchQueue(pool == null ? 0 : pool.getQueue().size());
         metrics.setRetryQueue(retryQueue.size());
+        metrics.setReconcileQueue(reconcileQueueSize.get());
         metrics.setChangeCursor(changeCursor);
     }
 
-    /** 把一个配置集订阅加入索引，使其后续能收到定向刷新。 */
+    /**
+     * 把一个配置集订阅加入索引，使其后续能收到定向刷新。
+     *
+     * <p>订阅键首次出现时同时增加工作空间计数并主动失效对应计划缓存，避免本节点此前没有订阅、
+     * 已跳过该配置集变更时首次刷新仍读到旧缓存。</p>
+     */
     private void register(Watch watch, String dataSetId) {
-        subscribers.computeIfAbsent(subscriptionKey(watch.scope, dataSetId),
-                key -> ConcurrentHashMap.newKeySet()).add(watch);
+        String key = subscriptionKey(watch.scope, dataSetId);
+        synchronized (subscriptionLock) {
+            Set<Watch> targets = subscribers.get(key);
+            if (targets == null) {
+                targets = ConcurrentHashMap.newKeySet();
+                targets.add(watch);
+                subscribers.put(key, targets);
+                activeScopes.merge(watch.scope, 1, Integer::sum);
+                plans.invalidate(watch.scope, dataSetId);
+            } else {
+                targets.add(watch);
+            }
+        }
     }
 
-    /** 从订阅索引移除一个配置集，索引为空时删除节点，避免无订阅配置集长期占用内存。 */
+    /**
+     * 从订阅索引移除一个配置集，索引为空时删除节点并减少工作空间订阅键计数。
+     *
+     * <p>工作空间计数归零时同步释放该工作空间的计划缓存，避免无在线订阅的工作空间长期占用内存。</p>
+     */
     private void unregister(Watch watch, String dataSetId) {
         String key = subscriptionKey(watch.scope, dataSetId);
-        Set<Watch> targets = subscribers.get(key);
-        if (targets == null) return;
-        targets.remove(watch);
-        if (targets.isEmpty()) subscribers.remove(key, targets);
+        synchronized (subscriptionLock) {
+            Set<Watch> targets = subscribers.get(key);
+            if (targets == null) return;
+            targets.remove(watch);
+            if (!targets.isEmpty()) return;
+            subscribers.remove(key, targets);
+            Integer remaining = activeScopes.computeIfPresent(watch.scope,
+                    (scope, count) -> count <= 1 ? null : count - 1);
+            if (remaining == null) plans.invalidateScope(watch.scope);
+        }
     }
 
     /** 根据工作空间和配置集生成索引键；配置集标识不允许包含斜杠，因此不会与 scope 分隔符冲突。 */

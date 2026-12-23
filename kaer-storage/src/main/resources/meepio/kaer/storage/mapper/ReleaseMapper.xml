@@ -63,9 +63,18 @@
     VALUES(#{scope},#{dataSetId},#{requestId},#{fingerprint},#{revision},#{version},#{action},#{reason},#{operator})
   </insert>
 
-  <!-- 分发节点每轮增量读取游标之后的变更，仅返回范围和配置集。 -->
-  <select id="changesAfter" resultType="map">
-    SELECT id AS ID, scope AS SCOPE, name AS NAME FROM target_change WHERE id &gt; #{after} ORDER BY id LIMIT 500
+  <!-- 分发节点每轮只读取本节点订阅工作空间内、指定游标上界之前的变更，避免全局扫描无关行。 -->
+  <select id="changesBetween" resultType="map">
+    SELECT id AS ID, scope AS SCOPE, name AS NAME
+    FROM target_change
+    WHERE id &gt; #{after}
+      AND id &lt;= #{upTo}
+      AND scope IN
+      <foreach collection="scopes" item="scope" open="(" separator="," close=")">
+        #{scope}
+      </foreach>
+    ORDER BY id
+    LIMIT 500
   </select>
   <select id="latestChangeId" resultType="long">
     SELECT COALESCE(MAX(id),0) FROM target_change

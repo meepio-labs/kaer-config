@@ -315,6 +315,99 @@ public class ReleaseIntegrationTest {
         }
     }
 
+    /** 通过反射同步触发一次分发轮询，关闭后台定时器后用于确定性验证扫描与核对队列。 */
+    private static void pollDistribution(Distribution distribution) throws Exception {
+        java.lang.reflect.Method poll = Distribution.class.getDeclaredMethod("poll");
+        poll.setAccessible(true);
+        poll.invoke(distribution);
+    }
+
+    /** 分发节点只扫描本节点订阅工作空间内的变更，无关工作空间的发布不增加扫描计数。 */
+    @Test public void distributionFiltersChangesByActiveScopes() throws Exception {
+        String otherScope = "a/orders/test";
+        Path cache = Files.createTempDirectory("kaer-filtered-change-");
+        SpringApplication app = new SpringApplication(KaerServer.class);
+        app.setWebApplicationType(WebApplicationType.NONE);
+        try (ConfigurableApplicationContext ctx = app.run(
+                "--kaer.release.local-only=true",
+                "--kaer.grpc.port=0",
+                "--kaer.distribution.poll-ms=600000",
+                "--kaer.clients=" + SCOPE + "=" + TOKEN,
+                "--kaer.admins=" + SCOPE + "=" + UUID.randomUUID(),
+                "--spring.datasource.url=jdbc:h2:mem:" + UUID.randomUUID())) {
+            ReleaseService releases = ctx.getBean(ReleaseService.class);
+            Distribution distribution = ctx.getBean(Distribution.class);
+            String dataSetId = "filtered";
+            releases.change(SCOPE, dataSetId, publish(0, "1"));
+            releases.change(otherScope, dataSetId, publish(0, "other-1"));
+            String address = "127.0.0.1:" + distribution.listeningPort();
+            io.micrometer.prometheus.PrometheusMeterRegistry registry =
+                    ctx.getBean(io.micrometer.prometheus.PrometheusMeterRegistry.class);
+            try (KaerClient client = new KaerClient(new DirectEndpoints(address), TOKEN, "filter-prod", false, cache)) {
+                client.subscribe(dataSetId);
+                client.start(5000, 0);
+                pollDistribution(distribution);
+                double scannedBefore = registry.get("kaer.distribution.changes.scanned").counter().count();
+
+                // 其他工作空间连续发布两条，本节点没有任何订阅，不应读取这些变更明细。
+                releases.change(otherScope, dataSetId, publish(1, "other-2"));
+                releases.change(otherScope, dataSetId, publish(2, "other-3"));
+                // 本节点订阅的工作空间只发布一条，应只消费这一条。
+                releases.change(SCOPE, dataSetId, publish(1, "2"));
+                pollDistribution(distribution);
+                double scannedAfter = registry.get("kaer.distribution.changes.scanned").counter().count();
+                assertEquals(1.0, scannedAfter - scannedBefore, 0.0);
+
+                KaerConfig config = client.getConfig(dataSetId);
+                await(() -> config.health().installedVersion == 2 && config.health().isHealthy());
+                assertEquals("2", config.getString("timeout", null));
+            }
+        }
+    }
+
+    /** 全量核对队列按配置集订阅键排队，同一配置集下多个连接只占一个队列项。 */
+    @Test public void reconcileQueueTracksDataSetSubscriptions() throws Exception {
+        SpringApplication app = new SpringApplication(KaerServer.class);
+        app.setWebApplicationType(WebApplicationType.NONE);
+        List<KaerClient> clients = new ArrayList<>();
+        try (ConfigurableApplicationContext ctx = app.run(
+                "--kaer.release.local-only=true",
+                "--kaer.grpc.port=0",
+                "--kaer.distribution.poll-ms=600000",
+                "--kaer.distribution.reconcile-batch-size=1",
+                "--kaer.clients=" + SCOPE + "=" + TOKEN,
+                "--kaer.admins=" + SCOPE + "=" + UUID.randomUUID(),
+                "--spring.datasource.url=jdbc:h2:mem:" + UUID.randomUUID())) {
+            ReleaseService releases = ctx.getBean(ReleaseService.class);
+            Distribution distribution = ctx.getBean(Distribution.class);
+            String address = "127.0.0.1:" + distribution.listeningPort();
+            releases.change(SCOPE, "orders", publish(0, "1"));
+            releases.change(SCOPE, "limits", publish(0, "1"));
+            io.micrometer.prometheus.PrometheusMeterRegistry registry =
+                    ctx.getBean(io.micrometer.prometheus.PrometheusMeterRegistry.class);
+            try {
+                for (int i = 0; i < 3; i++) {
+                    Path cache = Files.createTempDirectory("kaer-reconcile-queue-" + i + "-");
+                    KaerClient client = new KaerClient(new DirectEndpoints(address), TOKEN,
+                            "reconcile-" + i, false, cache);
+                    clients.add(client);
+                    client.subscribe("orders");
+                    client.subscribe("limits");
+                    client.start(5000, 0);
+                }
+                await(() -> registry.get("kaer.distribution.active.watches").gauge().value() == 3.0
+                        && registry.get("kaer.distribution.active.subscriptions").gauge().value() == 6.0);
+                // 首次轮询初始化游标后启动一轮全量核对：队列项是 2 个配置集订阅键，而非 3 条连接。
+                pollDistribution(distribution);
+                assertEquals(1.0, registry.get("kaer.distribution.reconcile.queue").gauge().value(), 0.0);
+                pollDistribution(distribution);
+                assertEquals(0.0, registry.get("kaer.distribution.reconcile.queue").gauge().value(), 0.0);
+            } finally {
+                for (KaerClient client : clients) client.close();
+            }
+        }
+    }
+
     /** 为异步推送、实例上报和跨机房同步提供有上限的轮询等待。 */
     private static void await(BooleanSupplier assertion) throws Exception {
         long until=System.currentTimeMillis()+10000;
