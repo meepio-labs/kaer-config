@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="meepio.kaer.storage.PresenceMapper">
+  <update id="ensure" databaseId="MySQL">INSERT INTO subscription_ip(scope,name,ip,online) VALUES(#{scope},#{dataSetId},#{ip},false)
+    ON DUPLICATE KEY UPDATE ip=subscription_ip.ip</update>
+  <update id="ensure">MERGE INTO subscription_ip p USING (VALUES(#{scope},#{dataSetId},#{ip})) v(sc,set_name,addr)
+    ON p.scope=v.sc AND p.name=v.set_name AND p.ip=v.addr WHEN NOT MATCHED THEN INSERT(scope,name,ip,online) VALUES(v.sc,v.set_name,v.addr,false)</update>
+  <select id="lockState" resultType="int">
+    SELECT CASE WHEN NOT online THEN 0 WHEN seen &lt; TIMESTAMPADD(SECOND,-#{seconds},CURRENT_TIMESTAMP) THEN 2 ELSE 1 END
+    FROM subscription_ip WHERE scope=#{scope} AND name=#{dataSetId} AND ip=#{ip} FOR UPDATE
+  </select>
+  <update id="touch">UPDATE subscription_ip SET changed_at=CASE WHEN online THEN changed_at ELSE CURRENT_TIMESTAMP END,
+    online=true,deleted=false,last_applied=#{applied},seen=CURRENT_TIMESTAMP WHERE scope=#{scope} AND name=#{dataSetId} AND ip=#{ip}</update>
+  <update id="expire">UPDATE subscription_ip SET online=false,changed_at=CURRENT_TIMESTAMP
+    WHERE scope=#{scope} AND name=#{dataSetId} AND ip=#{ip} AND online=true AND seen &lt; TIMESTAMPADD(SECOND,-#{seconds},CURRENT_TIMESTAMP)</update>
+  <update id="markDeleted">UPDATE subscription_ip SET deleted=true,changed_at=CURRENT_TIMESTAMP
+    WHERE scope=#{scope} AND name=#{dataSetId} AND ip=#{ip} AND online=false AND deleted=false</update>
+  <insert id="log">INSERT INTO subscription_ip_event(scope,name,ip,event_type,reason) VALUES(#{scope},#{dataSetId},#{ip},#{type},#{reason})</insert>
+  <select id="expired" resultType="map">SELECT scope AS SCOPE,name AS NAME,ip AS IP FROM subscription_ip WHERE online=true
+    AND seen &lt; TIMESTAMPADD(SECOND,-#{seconds},CURRENT_TIMESTAMP) ORDER BY seen LIMIT 500</select>
+  <select id="countVisibleAddresses" resultType="long">
+    SELECT COUNT(*) FROM subscription_ip WHERE scope=#{scope} AND name=#{dataSetId} AND deleted=false
+  </select>
+  <select id="addresses" resultType="map">SELECT ip AS IP,CASE WHEN deleted THEN 'DELETED' WHEN online THEN 'ONLINE' ELSE 'OFFLINE' END AS STATUS,
+    last_applied AS LAST_APPLIED,seen AS SEEN,changed_at AS CHANGED FROM subscription_ip WHERE scope=#{scope} AND name=#{dataSetId} AND deleted=#{deleted} ORDER BY online DESC,ip LIMIT #{limit} OFFSET #{offset}</select>
+  <select id="events" resultType="map">SELECT id AS ID,ip AS IP,event_type AS STATUS,reason AS REASON,event_time AS CHANGED
+    FROM subscription_ip_event WHERE scope=#{scope} AND name=#{dataSetId} ORDER BY id DESC LIMIT 50 OFFSET #{offset}</select>
+  <select id="connectionEvents" resultType="map">
+    SELECT TRIM(CAST(id AS CHAR(20))) AS ID,event_type AS STATUS,reason AS REASON,event_time AS CHANGED
+    FROM subscription_ip_event WHERE scope=#{scope} AND name=#{dataSetId} AND ip=#{ip} AND event_type IN ('ONLINE','OFFLINE')
+    <if test="before != null">AND id &lt; #{before}</if>
+    ORDER BY subscription_ip_event.id DESC LIMIT #{limit}
+  </select>
+</mapper>

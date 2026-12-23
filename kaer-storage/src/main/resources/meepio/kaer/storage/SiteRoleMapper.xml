@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="meepio.kaer.storage.SiteRoleMapper">
+  <insert id="ensure" databaseId="MySQL">
+    INSERT INTO site_role(scope,role,targetId) VALUES(#{scope},#{role},#{targetId})
+    ON DUPLICATE KEY UPDATE scope=site_role.scope
+  </insert>
+  <insert id="ensure">
+    MERGE INTO site_role s USING (VALUES(#{scope},#{role},#{targetId})) v(sc,r,id) ON s.scope=v.sc
+    WHEN NOT MATCHED THEN INSERT(scope,role,targetId) VALUES(v.sc,v.r,v.id)
+  </insert>
+</mapper>

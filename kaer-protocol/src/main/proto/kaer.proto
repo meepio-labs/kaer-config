@@ -1,6 +1,6 @@
 syntax = "proto3";
 package kaer.v1;
-option java_package = "io.kaer.protocol";
+option java_package = "meepio.kaer.protocol";
 option java_outer_classname = "Wire";
 
 // 一个配置集最近的同步状态。data_set_id 标识订阅集，revision 指已安装目标的计划修订。

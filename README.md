@@ -26,13 +26,13 @@ java -jar kaer-server/target/kaer-server-0.1.0.jar
 
 每个终端先进入工程根目录。以下命令使用已创建的本机调试凭据文件。Java 启动可使用 JDK 8。
 
-1. Server 入口为 `io.kaer.server.KaerServer`。执行 `source .local-debug.env`，再执行 `java -jar kaer-server/target/kaer-server-0.1.0.jar --spring.profiles.active=mysql --spring.sql.init.mode=never`。HTTP 管理端口 8080，gRPC 端口 9080。
-2. 控制台 Java 入口为 `io.kaer.console.KaerConsole`。IDEA 重新加载根 Maven 工程后直接运行 main，或执行 `java -jar kaer-console/target/kaer-console-0.1.0.jar`。打开 `http://127.0.0.1:5173/`，使用 KAER_ADMIN_SECRET 登录。Java 默认将 /api 转发到本机 8080，可用 KAER_API_ORIGIN 覆盖。Vue 编译产物随模块保存，日常 Java 启动无需 Node。修改 Vue 后，在 kaer-console 下执行 `npm ci && npm run build` 更新 src/main/resources/static，再重新构建 Java 模块。需要前端热更新时也可单独运行 `npm run dev`，同一时间只启动一个 5173 服务。
-3. 调试客户端入口为 `io.kaer.demo.DebugClient`。在另一个终端执行 `source .local-debug.env` 和 `java -jar kaer-debug-client/target/kaer-debug-client-0.1.0.jar`。首次使用新的数据库时，先从控制台发布 order 配置集。已准备的 kaer_debug 库含有该配置集。
+1. Server 入口为 `meepio.kaer.server.KaerServer`。执行 `source .local-debug.env`，再执行 `java -jar kaer-server/target/kaer-server-0.1.0.jar --spring.profiles.active=mysql --spring.sql.init.mode=never`。HTTP 管理端口 8080，gRPC 端口 9080。
+2. 控制台 Java 入口为 `meepio.kaer.console.KaerConsole`。IDEA 重新加载根 Maven 工程后直接运行 main，或执行 `java -jar kaer-console/target/kaer-console-0.1.0.jar`。打开 `http://127.0.0.1:5173/`，使用 KAER_ADMIN_SECRET 登录。Java 默认将 /api 转发到本机 8080，可用 KAER_API_ORIGIN 覆盖。Vue 编译产物随模块保存，日常 Java 启动无需 Node。修改 Vue 后，在 kaer-console 下执行 `npm ci && npm run build` 更新 src/main/resources/static，再重新构建 Java 模块。需要前端热更新时也可单独运行 `npm run dev`，同一时间只启动一个 5173 服务。
+3. 调试客户端入口为 `meepio.kaer.demo.DebugClient`。在另一个终端执行 `source .local-debug.env` 和 `java -jar kaer-debug-client/target/kaer-debug-client-0.1.0.jar`。首次使用新的数据库时，先从控制台发布 order 配置集。已准备的 kaer_debug 库含有该配置集。
 
 ## 普通 Java 原生 Demo
 
-在 IDEA 重新加载 Maven 工程，运行 `kaer-native-demo` 模块的 `io.kaer.demo.NativeClientDemo.main`。该模块只依赖 `kaer-client`。运行配置中设置 `KAER_ENDPOINTS=127.0.0.1:9080`、`KAER_INSTANCE=native-demo-01`、`KAER_TLS=false`，以及该工作空间的客户端读取凭证 `KAER_TOKEN`。请先启动 Server 并发布 `order` 数据集。
+在 IDEA 重新加载 Maven 工程，运行 `kaer-native-demo` 模块的 `meepio.kaer.demo.NativeClientDemo.main`。该模块只依赖 `kaer-client`。运行配置中设置 `KAER_ENDPOINTS=127.0.0.1:9080`、`KAER_INSTANCE=native-demo-01`、`KAER_TLS=false`，以及该工作空间的客户端读取凭证 `KAER_TOKEN`。请先启动 Server 并发布 `order` 数据集。
 
 例如首次发布 `timeout=3s`，启动 Demo 后会打印当前值，并收到 `ADDED: null -> 3s` 初值回调。再把它发布为 `5s`，可看到 `MODIFIED: 3s -> 5s`。在 IDEA 运行窗口按回车退出。
 
@@ -68,14 +68,14 @@ Map<String, String> sameVersion = order.snapshot();
 
 ## 普通 Java 对象绑定
 
-引入 `io.kaer:kaer-client:0.1.0`。两个值注解位于 `io.kaer.core.annotation`，由 SDK 传递引入的 `kaer-core` 提供。独立配置模型只需依赖 `io.kaer:kaer-core:0.1.0`。普通对象由调用方在客户端启动前显式登记。
+引入 `meepio.kaer:kaer-client:0.1.0`。两个值注解位于 `meepio.kaer.core.annotation`，由 SDK 传递引入的 `kaer-core` 提供。独立配置模型只需依赖 `meepio.kaer:kaer-core:0.1.0`。普通对象由调用方在客户端启动前显式登记。
 
 ```java
 class Policy {
-    @io.kaer.core.annotation.KaerValue(dataSetId = "order", key = "timeout", defaultValue = "3")
+    @meepio.kaer.core.annotation.KaerValue(dataSetId = "order", key = "timeout", defaultValue = "3")
     volatile int timeout;
 
-    @io.kaer.core.annotation.KaerJsonValue(dataSetId = "order", key = "rules", defaultValue = "[]")
+    @meepio.kaer.core.annotation.KaerJsonValue(dataSetId = "order", key = "rules", defaultValue = "[]")
     volatile java.util.List<String> rules;
 }
 
@@ -110,12 +110,12 @@ kaer.load-balancer=round-robin
 
 ## 普通 Spring 应用接入
 
-引入 `io.kaer:kaer-spring:0.1.0`，在已注册的配置类上加 `@EnableKaerConfig`。例如，使用 Spring 的 `@PropertySource` 从类路径读取部署参数：
+引入 `meepio.kaer:kaer-spring:0.1.0`，在已注册的配置类上加 `@EnableKaerConfig`。例如，使用 Spring 的 `@PropertySource` 从类路径读取部署参数：
 
 ```java
 @Configuration
 @PropertySource("classpath:kaer.properties")
-@io.kaer.spring.EnableKaerConfig
+@meepio.kaer.spring.EnableKaerConfig
 public class OrderConfig {
 }
 ```
@@ -133,7 +133,7 @@ SDK 默认使用 TLS，启动等待 5000 毫秒。以 `kaer.cache-max-age-ms` �
 
 ## Spring Boot 应用接入
 
-依赖 `io.kaer:kaer-spring-boot-starter:0.1.0`，在应用的 application.properties 中声明：
+依赖 `meepio.kaer:kaer-spring-boot-starter:0.1.0`，在应用的 application.properties 中声明：
 
 ```properties
 spring.config.import=kaer:order
@@ -188,7 +188,7 @@ public class OrderPolicy {
 业务若只想监听某个配置集中的某个 key，可以在 Spring Bean 中声明下面的方法。事件包含本次相对本机上次生效快照新增、修改和删除的 key。只修改同集的其他 key 时，该方法不会被调用。
 
 ```java
-@io.kaer.core.annotation.KaerListener(dataSetId = "order", keys = "timeout")
+@meepio.kaer.core.annotation.KaerListener(dataSetId = "order", keys = "timeout")
 public void timeoutChanged() {
     logger.info("order.timeout 已更新");
 }
@@ -258,7 +258,7 @@ public class OrderConfigListener {
 }
 ```
 
-业务监听方法可无参，也可以接收一个 KaerConfigChangedEvent。事件包含该集全部实际变化的 key 及其旧值、新值和类型。新增时旧值为 null，删除时新值为 null，空字符串是有效值。多个 key 取交集，有任意命中时每次快照变更调用一次。省略 keys 表示监听整个集。首次加载只执行值注入，监听方法从运行期变更开始接收通知。监听注解位于 `io.kaer.core.annotation`，事件位于 `io.kaer.core.listener`。Spring 自动发现 Bean 上的方法。纯 Java 在启动前调用 `client.subscribe("order").bind(new OrderConfigListener())`，业务类可以去掉 `@Component`。两种方式都由 Kaer 完成监听注册、按键过滤和通知，支持多个业务方法同时关注同一个键。原先从 kaer-spring 导入监听注解的应用需改用 `io.kaer.core.annotation.KaerListener` 并重新编译。
+业务监听方法可无参，也可以接收一个 KaerConfigChangedEvent。事件包含该集全部实际变化的 key 及其旧值、新值和类型。新增时旧值为 null，删除时新值为 null，空字符串是有效值。多个 key 取交集，有任意命中时每次快照变更调用一次。省略 keys 表示监听整个集。首次加载只执行值注入，监听方法从运行期变更开始接收通知。监听注解位于 `meepio.kaer.core.annotation`，事件位于 `meepio.kaer.core.listener`。Spring 自动发现 Bean 上的方法。纯 Java 在启动前调用 `client.subscribe("order").bind(new OrderConfigListener())`，业务类可以去掉 `@Component`。两种方式都由 Kaer 完成监听注册、按键过滤和通知，支持多个业务方法同时关注同一个键。原先从 kaer-spring 导入监听注解的应用需改用 `meepio.kaer.core.annotation.KaerListener` 并重新编译。
 
 服务端每秒核对订阅目标，通过 gRPC 通知 Java SDK。SDK 拉取并校验快照，替换当前配置后通知 Starter。Starter 更新已有 Bean 的匹配绑定，随后通知 Kaer 监听方法并发布兼容用的 Spring 事件。转换失败会记录字段名并保留该绑定旧值。实例 ACK 表示 SDK 已安装快照。多个字段与业务资源需要整体校验和一次切换时，使用核心 SDK 的 subscribe 回调。
 
