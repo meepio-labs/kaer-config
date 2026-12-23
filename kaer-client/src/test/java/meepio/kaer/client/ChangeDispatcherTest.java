@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.TimeUnit;
 import org.junit.Test;
 import static org.junit.Assert.*;
@@ -46,6 +47,64 @@ public class ChangeDispatcherTest {
         } finally {
             resume.countDown();
         }
+    }
+
+    @Test public void deliveryConcurrencyIsBoundedByFixedWorkers() throws Exception {
+        int workers = 2;
+        int dataSets = 6;
+        AtomicInteger active = new AtomicInteger();
+        AtomicInteger peak = new AtomicInteger();
+        CountDownLatch entered = new CountDownLatch(workers);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch finished = new CountDownLatch(dataSets);
+        try (ChangeDispatcher dispatcher = new ChangeDispatcher((id, old, current, initial, version) -> {
+            int running = active.incrementAndGet();
+            peak.accumulateAndGet(running, Math::max);
+            entered.countDown();
+            try {
+                release.await(2, TimeUnit.SECONDS);
+            } catch (InterruptedException failure) {
+                Thread.currentThread().interrupt();
+            } finally {
+                active.decrementAndGet();
+                finished.countDown();
+            }
+        }, workers)) {
+            for (int i = 0; i < dataSets; i++)
+                dispatcher.submit("set-" + i, Collections.emptyMap(), snapshot(i), true, i);
+            assertTrue(entered.await(2, TimeUnit.SECONDS));
+            Thread.sleep(100);
+            assertTrue("worker count must stay bounded", peak.get() <= workers);
+            assertEquals(workers, peak.get());
+            release.countDown();
+            assertTrue(finished.await(3, TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @Test public void closeWaitsForRunningDeliveryAndRejectsLaterSubmissions() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        CountDownLatch entered = new CountDownLatch(1);
+        ChangeDispatcher dispatcher = new ChangeDispatcher((id, old, current, initial, version) -> {
+            calls.incrementAndGet();
+            entered.countDown();
+            try {
+                Thread.sleep(120);
+            } catch (InterruptedException failure) {
+                Thread.currentThread().interrupt();
+            }
+        }, 1);
+        dispatcher.submit("order", Collections.emptyMap(), snapshot(1), true, 1);
+        assertTrue(entered.await(2, TimeUnit.SECONDS));
+        long started = System.nanoTime();
+        dispatcher.close();
+        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+        assertTrue("close should wait for in-flight callback", elapsedMillis >= 80);
+        dispatcher.close();
+        dispatcher.submit("order", snapshot(1), snapshot(2), false, 2);
+        Thread.sleep(100);
+        assertEquals(1, calls.get());
     }
 
     private static Map<String,String> snapshot(int value) {
