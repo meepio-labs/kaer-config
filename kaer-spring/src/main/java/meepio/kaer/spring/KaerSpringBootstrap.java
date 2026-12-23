@@ -1,7 +1,9 @@
 package meepio.kaer.spring;
 
-import meepio.kaer.client.DirectEndpoints;
 import meepio.kaer.client.EndpointLoadBalancers;
+import meepio.kaer.client.EndpointProvider;
+import meepio.kaer.client.EndpointProviderSettings;
+import meepio.kaer.client.EndpointProviders;
 import meepio.kaer.client.KaerClient;
 import java.nio.file.Paths;
 import org.springframework.beans.BeansException;
@@ -25,6 +27,8 @@ import java.util.Set;
 final class KaerSpringBootstrap implements BeanFactoryPostProcessor, ApplicationContextAware, PriorityOrdered, DisposableBean {
     private ConfigurableApplicationContext context;
     private KaerClient client;
+    /** 端点发现插件；客户端构造或启动失败时也要释放它启动的后台线程。 */
+    private EndpointProvider endpointProvider;
     /** 仅清理由本适配器添加的属性源，避免误删同名的外部配置。 */
     private KaerSpringSources sources;
 
@@ -56,7 +60,12 @@ final class KaerSpringBootstrap implements BeanFactoryPostProcessor, Application
         if (!"local-first".equals(precedence) && !"kaer-first".equals(precedence))
             throw new BeanInitializationException("Expected local-first or kaer-first for kaer.property-precedence");
         try {
-            client = new KaerClient(new DirectEndpoints(env.getRequiredProperty("kaer.endpoints"), env.getProperty("kaer.local-zone", "")),
+            EndpointProvider provider = EndpointProviders.create(new EndpointProviderSettings() {
+                /** Spring Environment 已包含启动参数、环境变量和本地配置文件中的全部部署参数。 */
+                @Override public String get(String key) { return env.getProperty(key); }
+            });
+            endpointProvider = provider;
+            client = new KaerClient(provider,
                     env.getRequiredProperty("kaer.token"), env.getRequiredProperty("kaer.instance"),
                     env.getProperty("kaer.tls", Boolean.class, true),
                     Paths.get(env.getProperty("kaer.cache-dir", ".kaer-cache")),
@@ -108,14 +117,23 @@ final class KaerSpringBootstrap implements BeanFactoryPostProcessor, Application
     /** 正常关闭或后续 Bean 初始化失败时释放连接及属性源；启动过程自身失败也调用此路径。 */
     @Override
     public void destroy() {
-        if (sources == null) {
-            if (client != null) client.close();
+        EndpointProvider provider = endpointProvider;
+        endpointProvider = null;
+        if (sources != null) {
+            // 属性源关闭时会关闭客户端，客户端再通过 EndpointRouter 释放发现插件。
+            sources.close();
+            MutablePropertySources properties = context.getEnvironment().getPropertySources();
+            for (PropertySource<?> source : sources.getPropertySources()) {
+                if (properties.get(source.getName()) == source) properties.remove(source.getName());
+            }
             return;
         }
-        sources.close();
-        MutablePropertySources properties = context.getEnvironment().getPropertySources();
-        for (PropertySource<?> source : sources.getPropertySources()) {
-            if (properties.get(source.getName()) == source) properties.remove(source.getName());
+        if (client != null) {
+            client.close();
+            client = null;
+            return;
         }
+        // 插件创建成功但客户端构造失败时，没有 Router 代为关闭，需要在这里释放后台线程。
+        EndpointProviders.close(provider);
     }
 }

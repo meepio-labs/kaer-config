@@ -1,6 +1,6 @@
 # Kaer Config · 卡尔配置中心
 
-Java 配置发布与订阅服务。SDK 通过显式 IP 或域名直连，使用 gRPC 双向订阅流接收目标版本，一元 RPC 拉取快照。一个进程可订阅多份配置。
+Java 配置发布与订阅服务。SDK 默认通过显式 IP 或域名直连，使用 gRPC 双向订阅流接收目标版本，一元 RPC 拉取快照。一个进程可订阅多份配置。可选加载独立的注册中心发现插件，为后续接入注册中心预留扩展。
 
 ## 构建和运行
 
@@ -46,7 +46,7 @@ export KAER_INSTANCE=order-java-01
 export KAER_TLS=false
 ```
 
-部署需提供 endpoints、instance 和 token。先读取 JVM 系统属性（如 -Dkaer.endpoints），再读取对应的 KAER_* 环境变量（连字符转下划线）。令牌优先级为 -Dkaer.token、KAER_TOKEN、KAER_CLIENT_SECRET。可选属性与 Spring 同名：kaer.tls 默认 true，kaer.cache-dir 默认 .kaer-cache，kaer.startup-timeout-ms 默认 5000，kaer.cache-max-age-ms 默认 0，kaer.load-balancer 默认 random，kaer.local-zone 默认空。
+部署需提供 instance 和 token，并选择一种端点来源：默认直连需要 endpoints；启用注册中心发现插件时使用 kaer.discovery.provider 等配置，kaer.endpoints 可作为静态降级地址。先读取 JVM 系统属性（如 -Dkaer.endpoints），再读取对应的 KAER_* 环境变量（连字符转下划线）。令牌优先级为 -Dkaer.token、KAER_TOKEN、KAER_CLIENT_SECRET。可选属性与 Spring 同名：kaer.tls 默认 true，kaer.cache-dir 默认 .kaer-cache，kaer.startup-timeout-ms 默认 5000，kaer.cache-max-age-ms 默认 0，kaer.load-balancer 默认 random，kaer.local-zone 默认空。
 
 ```java
 try (KaerBootstrap bootstrap = KaerBootstrap.start("order", "limits")) {
@@ -107,6 +107,54 @@ kaer.load-balancer=round-robin
 普通 Java 使用 `new DirectEndpoints(endpoints, "bj")`。未设置本机房时所有地址同级；未标注机房的地址和异地地址均可备用。每轮先从可尝试的本机房端点中选点，再尝试备用端点。传输不可用或 RPC 超时时，该客户端对相应地址按 2、4、8、16、30 秒冷却，全体冷却时等待最早到期时间。成功拉到匹配目标的快照后清除该地址的失败计数。异地连接健康时继续复用；本机房恢复后，在后续重连时优先选择。
 
 普通 Java 可使用 `KaerClient` 的第六个构造参数传入 `EndpointLoadBalancers.named("round-robin")` 或自定义 `EndpointLoadBalancer`。单地址配置始终连接该地址。健康连接持续复用，新增节点会在后续建连时承接客户端。
+
+## 注册中心发现插件（可选）
+
+引入 `meepio.kaer:kaer-discovery:0.1.0`。插件通过现有的 `EndpointProvider` 扩展点接入，普通 Java、Spring 和 Spring Boot Starter 使用同一组部署配置，无需修改业务代码：
+
+```properties
+kaer.discovery.provider=meepio.kaer.discovery.DiscoveryEndpointProviderFactory
+kaer.discovery.client=com.example.registry.KaerRegistryDiscoveryClient
+kaer.discovery.service=kaer-server
+kaer.discovery.refresh-ms=30000
+kaer.discovery.init-timeout-ms=3000
+kaer.local-zone=bj
+kaer.endpoints=bj@server-a:9080,bj@server-b:9080
+```
+
+| 配置项 | 说明 |
+| --- | --- |
+| `kaer.discovery.provider` | 端点发现插件工厂类名；不配置时沿用原有直连行为。 |
+| `kaer.discovery.client` | 必填。注册中心适配客户端实现类的全限定名，要求实现 `meepio.kaer.discovery.DiscoveryClient` 并提供 public 无参构造器。 |
+| `kaer.discovery.service` | 查询的 Kaer 服务端服务名，默认 `kaer-server`。 |
+| `kaer.discovery.refresh-ms` | 后台刷新间隔，默认 30000 毫秒，最小 1000。 |
+| `kaer.discovery.init-timeout-ms` | 启动时等待首次刷新完成的毫秒数，默认 3000；超时后继续后台刷新。 |
+| `kaer.endpoints` | 可选。仅在首次发现成功前使用的静态直连降级地址；首次发现成功后刷新失败会保留上一次成功快照。 |
+| `kaer.local-zone` | 可选。当前实例所在机房，用于优先选择同机房节点。 |
+
+完整接入步骤、三种启动方式配置示例和排障见 [客户端接入指南](docs/客户端接入指南.html) 的「注册中心发现插件」章节。
+
+运行时由独立的守护线程定期刷新节点，`endpoints()` 只读取内存中的不可变快照，不会在客户端建连循环中执行网络请求。注册中心异常或返回空结果时保留最近一次成功快照；首次成功前使用 `kaer.endpoints` 降级。客户端关闭时会停止刷新线程并调用 `DiscoveryClient.close()`。
+
+当前仓库不内置具体注册中心客户端。后续自研注册中心或其他注册中心接入时，只需实现 `DiscoveryClient` 并交给插件加载：
+
+```java
+public final class KaerRegistryDiscoveryClient implements DiscoveryClient {
+    public KaerRegistryDiscoveryClient() {
+        // 从部署参数初始化注册中心客户端。
+    }
+
+    @Override
+    public List<DiscoveredEndpoint> lookup(String serviceName) throws Exception {
+        // 调用注册中心查询实例，转换为地址与机房标签。
+    }
+
+    @Override
+    public void close() {
+        // 释放注册中心客户端资源。
+    }
+}
+```
 
 ## 普通 Spring 应用接入
 
@@ -285,6 +333,7 @@ kaer.replica.token=${KAER_PEER_TOKEN}
 | kaer-storage | H2 表结构、发布与审批 Mapper、实例 ACK 和机房复制 SQL（MyBatis） |
 | kaer-core | 共享值注解、字段与 setter 的绑定逻辑及解码器接口，仅依赖 JDK |
 | kaer-client | EndpointProvider、直连实现、热更新、ACK、本地快照与恢复、普通对象注解绑定 |
+| kaer-discovery | 可选注册中心发现插件：后台刷新节点、内存快照、机房优先与静态直连降级 |
 | kaer-spring | Spring Bean 处理器、普通 @Value 刷新、属性源与 Spring 事件 |
 | kaer-spring-boot-starter | Config Data 导入、Boot 属性源排序和自动装配 |
 

@@ -36,9 +36,23 @@ final class ClientDeployment {
         if (!"true".equalsIgnoreCase(tls) && !"false".equalsIgnoreCase(tls)) {
             throw new IllegalArgumentException("kaer.tls must be true or false");
         }
-        return new KaerClient(new DirectEndpoints(setting("endpoints", null), setting("local-zone", "")),
-                setting("token", System.getenv("KAER_CLIENT_SECRET")), setting("instance", null),
-                Boolean.parseBoolean(tls), Paths.get(setting("cache-dir", ".kaer-cache")),
-                EndpointLoadBalancers.named(setting("load-balancer", "random")), setting("cache-scope", ""));
+        EndpointProvider provider = EndpointProviders.create(new EndpointProviderSettings() {
+            /** 先读 JVM 系统属性，再读 KAER_* 环境变量，和其余部署参数保持一致。 */
+            @Override public String get(String key) {
+                String value = System.getProperty(key);
+                if (value != null) return value;
+                String name = key.startsWith("kaer.") ? key.substring("kaer.".length()) : key;
+                return System.getenv("KAER_" + name.replace('-', '_').replace('.', '_').toUpperCase(Locale.ROOT));
+            }
+        });
+        try {
+            return new KaerClient(provider,
+                    setting("token", System.getenv("KAER_CLIENT_SECRET")), setting("instance", null),
+                    Boolean.parseBoolean(tls), Paths.get(setting("cache-dir", ".kaer-cache")),
+                    EndpointLoadBalancers.named(setting("load-balancer", "random")), setting("cache-scope", ""));
+        } catch (RuntimeException failure) {
+            EndpointProviders.close(provider);
+            throw failure;
+        }
     }
 }

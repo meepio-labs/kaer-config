@@ -532,5 +532,6 @@ public final class KaerClient implements AutoCloseable {
         objectBindings.close();
         loop.shutdownNow();
         if (previous != null) previous.shutdownNow();
+        router.close();
     }
 }

@@ -58,6 +58,9 @@ final class EndpointRouter {
 
     long retryDelayMillis() { return retryDelayMillis; }
 
+    /** 客户端关闭时释放发现插件资源；直连实现没有可释放资源。 */
+    void close() { EndpointProviders.close(provider); }
+
     /** 连续传输失败按 2、4、8、16、30 秒退避，达到上限后每隔 30 秒才可重试。 */
     void failed(InetSocketAddress address, long now) {
         Failure failure = failures.computeIfAbsent(address, ignored -> new Failure());
