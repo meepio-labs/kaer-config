@@ -1,0 +1,81 @@
+package meepio.kaer.storage;
+
+import java.util.List;
+import java.util.Map;
+import org.apache.ibatis.annotations.Param;
+
+/** 发布状态机的数据访问接口，scope 和 name 共同界定计划及内容版本的归属。 */
+public interface ReleaseMapper {
+    void saveDelivery(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("plan") ReleasePlan plan,
+                      @Param("state") String state, @Param("proof") String proof);
+    void freezeIps(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("plan") ReleasePlan plan);
+    String proof(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("revision") long revision);
+    List<Map<String,Object>> pending(@Param("scope") String scope);
+    int confirm(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("revision") long revision,
+                @Param("proof") String proof, @Param("replica") String replica);
+
+    /** 配置集尚不存在时创建全零版本的初始计划，已存在则保留原状态。 */
+    void createDataSet(@Param("scope") String scope, @Param("dataSetId") String dataSetId);
+    void ensureDataSet(@Param("scope") String scope, @Param("dataSetId") String dataSetId);
+
+    /** 以行锁读取计划，在同一发布事务中串行处理该配置集的并发命令。 */
+    ReleasePlan lockPlan(@Param("scope") String scope, @Param("dataSetId") String dataSetId);
+
+    /** 按请求号查找原发布结果及指纹，用于幂等判断。 */
+    Map<String, Object> publication(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("requestId") String requestId);
+
+    /** 读取特定内容版本的完整字节和字段格式。 */
+    SnapshotRow snapshot(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("version") long version);
+
+    /** 追加一个不可变内容版本，保存原始字节、摘要和可选的格式映射。 */
+    void insertSnapshot(@Param("scope") String scope,
+            @Param("dataSetId") String dataSetId,
+            @Param("version") long version,
+            @Param("digest") String digest,
+            @Param("content") byte[] content,
+            @Param("formats") String formats);
+
+    /** 写回计划状态、灰度比例及已推进的修订。 */
+    void updatePlan(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("plan") ReleasePlan plan);
+
+    /** 保存操作原因、命令指纹和结果修订，供审计与请求重试。 */
+    void recordPublication(@Param("scope") String scope,
+            @Param("dataSetId") String dataSetId,
+            @Param("requestId") String requestId,
+            @Param("fingerprint") String fingerprint,
+            @Param("revision") long revision,
+            @Param("version") long version,
+            @Param("action") String action,
+            @Param("reason") String reason);
+
+    /** 追加供副本重放的原始命令，与计划更新在同一事务提交。 */
+    void appendEvent(@Param("scope") String scope,
+            @Param("dataSetId") String dataSetId,
+            @Param("revision") long revision,
+            @Param("payload") String payload);
+
+    /** 取 after 之后最多八条事件，按修订递增返回。 */
+    List<String> events(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("after") long after);
+
+    /** 按固定桶号选择稳定或候选快照，并一起查询计划修订和内容摘要。 */
+    TargetRow target(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("bucket") int bucket, @Param("ip") String ip);
+
+    void addGrayIp(@Param("scope") String scope,@Param("dataSetId") String dataSetId,@Param("version") long version,@Param("ip") String ip);
+    List<String> grayIps(@Param("scope") String scope,@Param("dataSetId") String dataSetId,@Param("version") long version);
+
+    List<FieldEditRow> pendingEdits(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("owner") String owner);
+    void appendEdit(@Param("scope") String scope, @Param("dataSetId") String dataSetId,
+                    @Param("owner") String owner, @Param("row") FieldEditRow row, @Param("active") boolean active);
+    void closeEdit(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("owner") String owner, @Param("id") String id);
+
+    /** 返回授权范围内的配置集及其当前计划。 */
+    List<Map<String, Object>> listDataSets(@Param("scope") String scope);
+
+    /** 按修订倒序查询某集的发布、回滚与灰度操作。 */
+    List<Map<String, Object>> historyPage(@Param("scope") String scope, @Param("dataSetId") String dataSetId,
+            @Param("revision") long revision, @Param("size") int size, @Param("offset") long offset);
+
+    long countHistory(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("revision") long revision);
+
+    List<Map<String, Object>> history(@Param("scope") String scope, @Param("dataSetId") String dataSetId);
+}

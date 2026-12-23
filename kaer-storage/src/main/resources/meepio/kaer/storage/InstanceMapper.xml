@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="meepio.kaer.storage.InstanceMapper">
+  <select id="lastSequence" resultType="long">SELECT seq FROM instance_report WHERE scope=#{scope} AND name=#{dataSetId} AND instance=#{instance} AND boot=#{boot} FOR UPDATE</select>
+  <sql id="columns"> client_ip AS CLIENT_IP, instance AS INSTANCE, boot AS BOOT, revision AS REVISION, fetched AS FETCHED, applied AS APPLIED, error AS ERROR, seen AS SEEN,
+    notified AS NOTIFIED, notify_error AS NOTIFY_ERROR, notify_failed_version AS NOTIFY_FAILED_VERSION, load_state AS LOAD_STATE, notification_pending AS NOTIFICATION_PENDING
+  </sql>
+  <select id="activeReports" resultType="map">
+    SELECT <include refid="columns"/> FROM instance_report
+    WHERE scope=#{scope} AND name=#{dataSetId}
+      AND seen &gt;= TIMESTAMPADD(SECOND, -#{windowSeconds}, CURRENT_TIMESTAMP)
+    ORDER BY seen DESC
+  </select>
+
+  <select id="activeVersions" resultType="map">
+    SELECT client_ip AS IP, MIN(applied) AS MIN_APPLIED, MAX(applied) AS MAX_APPLIED
+    FROM instance_report WHERE scope=#{scope} AND name=#{dataSetId}
+      AND seen &gt;= TIMESTAMPADD(SECOND,-#{windowSeconds},CURRENT_TIMESTAMP)
+      AND client_ip IN <foreach collection="ips" item="ip" open="(" separator="," close=")">#{ip}</foreach>
+    GROUP BY client_ip
+  </select>
+  <select id="sessionsAtIp" resultType="map">
+    SELECT <include refid="columns"/>, CASE WHEN seen &gt;= TIMESTAMPADD(SECOND,-#{windowSeconds},CURRENT_TIMESTAMP)
+      THEN 'ONLINE' ELSE 'OFFLINE' END AS STATUS
+    FROM instance_report WHERE scope=#{scope} AND name=#{dataSetId} AND client_ip=#{ip}
+    ORDER BY seen DESC, instance DESC, boot DESC LIMIT 21 OFFSET #{offset}
+  </select>
+  <select id="onlineIps" resultType="string">
+    SELECT DISTINCT client_ip FROM instance_report WHERE scope=#{scope} AND name=#{dataSetId}
+      AND seen &gt;= TIMESTAMPADD(SECOND, -#{windowSeconds}, CURRENT_TIMESTAMP)
+      AND client_ip IS NOT NULL AND client_ip &lt;&gt; '' ORDER BY client_ip
+  </select>
+  <select id="offlineReports" resultType="map">
+    SELECT <include refid="columns"/> FROM instance_report
+    WHERE scope=#{scope} AND name=#{dataSetId}
+      AND seen &lt; TIMESTAMPADD(SECOND, -#{windowSeconds}, CURRENT_TIMESTAMP)
+    ORDER BY seen DESC, instance DESC, boot DESC LIMIT 50 OFFSET #{offset}
+  </select>
+  <delete id="purgeExpired">
+    DELETE FROM instance_report WHERE seen &lt; TIMESTAMPADD(DAY, -#{days}, CURRENT_TIMESTAMP) LIMIT 500
+  </delete>
+
+  <!-- 用 boot 隔离每次启动的计数器。同一会话内只有更大的 seq 能覆盖报告和 seen 时间。 -->
+  <!-- seq must be assigned last: each preceding assignment compares against the stored sequence. -->
+  <update id="report" databaseId="MySQL">
+    INSERT INTO instance_report(scope,name,instance,boot,applied,revision,fetched,seq,error,seen,client_ip,
+      notified, notify_error, notify_failed_version, load_state, notification_pending)
+    VALUES(#{scope},#{dataSetId},#{instance},#{boot},#{applied},#{revision},#{fetched},#{sequence},#{error},CURRENT_TIMESTAMP,#{clientIp},
+      #{notified}, #{notifyError}, #{notifyFailedVersion}, #{loadState}, #{notificationPending,jdbcType=BOOLEAN})
+    ON DUPLICATE KEY UPDATE
+      applied=IF(seq &lt; #{sequence},#{applied},applied), revision=IF(seq &lt; #{sequence},#{revision},revision),
+      fetched=IF(seq &lt; #{sequence},#{fetched},fetched), error=IF(seq &lt; #{sequence},#{error},error),
+      notified=IF(seq &lt; #{sequence},#{notified},notified),
+      notify_error=IF(seq &lt; #{sequence},#{notifyError},notify_error),
+      notify_failed_version=IF(seq &lt; #{sequence},#{notifyFailedVersion},notify_failed_version),
+      load_state=IF(seq &lt; #{sequence},#{loadState},load_state),
+      notification_pending=IF(seq &lt; #{sequence},#{notificationPending,jdbcType=BOOLEAN},notification_pending),
+      client_ip=IF(seq &lt; #{sequence},#{clientIp},client_ip), seen=IF(seq &lt; #{sequence},CURRENT_TIMESTAMP,seen), seq=GREATEST(seq,#{sequence})
+  </update>
+  <update id="report">
+    MERGE INTO instance_report r USING
+      (VALUES(#{scope},#{dataSetId},#{instance},#{boot},#{applied},#{revision},#{fetched},#{sequence},#{error},#{clientIp},
+        #{notified}, #{notifyError}, #{notifyFailedVersion}, #{loadState}, #{notificationPending,jdbcType=BOOLEAN})) v(sc,n,i,b,a,rev,f,s,e,ip,
+        notified, notify_error, notify_failed_version, load_state, notification_pending)
+    ON r.scope=v.sc AND r.name=v.n AND r.instance=v.i AND r.boot=v.b
+    WHEN MATCHED AND r.seq&lt;v.s THEN UPDATE SET applied=v.a,revision=v.rev,fetched=v.f,seq=v.s,error=v.e,client_ip=v.ip,seen=CURRENT_TIMESTAMP,
+      notified=v.notified, notify_error=v.notify_error, notify_failed_version=v.notify_failed_version, load_state=v.load_state, notification_pending=v.notification_pending
+    WHEN NOT MATCHED THEN INSERT (scope,name,instance,boot,applied,revision,fetched,seq,error,seen,client_ip,
+      notified, notify_error, notify_failed_version, load_state, notification_pending) VALUES(v.sc,v.n,v.i,v.b,v.a,v.rev,v.f,v.s,v.e,CURRENT_TIMESTAMP,v.ip,
+      v.notified, v.notify_error, v.notify_failed_version, v.load_state, v.notification_pending)
+  </update>
+</mapper>
