@@ -6,6 +6,7 @@ import meepio.kaer.storage.model.SnapshotRow;
 import meepio.kaer.storage.model.TargetPlanRow;
 import meepio.kaer.storage.model.TargetRow;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import org.apache.ibatis.annotations.Param;
@@ -59,8 +60,15 @@ public interface ReleaseMapper {
     void appendChange(@Param("scope") String scope, @Param("dataSetId") String dataSetId,
                       @Param("revision") long revision);
 
-    /** 读取游标之后最多 500 条变更，按自增 ID 升序。 */
-    List<Map<String, Object>> changesAfter(@Param("after") long after);
+    /**
+     * 读取游标之后、指定上界之内且属于本节点订阅范围的最多 500 条变更，按自增 ID 升序。
+     *
+     * <p>把工作空间集合下推到数据库，避免每个分发节点每秒扫描与自己无关的变更行；
+     * 上界由调用方从 latestChangeId 取得，用于在确认区间内没有更多匹配行后安全推进游标。</p>
+     */
+    List<Map<String, Object>> changesBetween(@Param("after") long after,
+                                             @Param("upTo") long upTo,
+                                             @Param("scopes") Collection<String> scopes);
 
     /** 返回当前最大变更 ID，节点启动时用它作为增量起点。 */
     long latestChangeId();

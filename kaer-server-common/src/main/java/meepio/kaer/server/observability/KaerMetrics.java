@@ -30,6 +30,8 @@ public class KaerMetrics {
     private final AtomicLong dispatchQueue = new AtomicLong();
     /** 因背压暂缓刷新、等待下一轮重新提交的连接数。 */
     private final AtomicLong retryQueue = new AtomicLong();
+    /** 全量核对队列中等待处理的配置集订阅键数量。 */
+    private final AtomicLong reconcileQueue = new AtomicLong();
     /** 最近一次消费到的 target_change 自增游标。 */
     private final AtomicLong changeCursor = new AtomicLong();
     /** 快照正文缓存当前条目数。 */
@@ -170,7 +172,7 @@ public class KaerMetrics {
         pollRuns = counter(registry, "kaer.distribution.poll.runs", "分发轮询执行次数");
         pollFailures = counter(registry, "kaer.distribution.poll.failures", "分发轮询异常次数");
         changeScanFailures = counter(registry, "kaer.distribution.change.scan.failures", "增量变更扫描失败次数");
-        changesConsumed = counter(registry, "kaer.distribution.changes.scanned", "累计消费的 target_change 行数");
+        changesConsumed = counter(registry, "kaer.distribution.changes.scanned", "累计消费的本节点订阅范围内匹配的 target_change 行数");
         reconciles = counter(registry, "kaer.distribution.reconciles", "全量核对执行次数");
         planCacheHits = counter(registry, "kaer.distribution.plan.cache.hits", "目标计划缓存命中次数");
         planCacheMisses = counter(registry, "kaer.distribution.plan.cache.misses", "目标计划缓存未命中次数");
@@ -223,6 +225,7 @@ public class KaerMetrics {
         gauge(registry, "kaer.distribution.pending.data.sets", "当前待发送目标的配置集总数", pendingDataSets);
         gauge(registry, "kaer.distribution.dispatch.queue", "分发队列当前待处理连接数", dispatchQueue);
         gauge(registry, "kaer.distribution.retry.queue", "因背压等待重试的连接数", retryQueue);
+        gauge(registry, "kaer.distribution.reconcile.queue", "全量核对队列中待处理的配置集订阅键数量", reconcileQueue);
         gauge(registry, "kaer.distribution.change.cursor", "最近消费的 target_change 游标", changeCursor);
         gauge(registry, "kaer.distribution.last.poll.timestamp.seconds", "最近一次成功轮询时间", lastPollTimestamp);
         gauge(registry, "kaer.distribution.last.reconcile.timestamp.seconds", "最近一次全量核对时间", lastReconcileTimestamp);
@@ -268,6 +271,8 @@ public class KaerMetrics {
     public void setDispatchQueue(long queueSize) { dispatchQueue.set(Math.max(0L, queueSize)); }
     /** 更新因背压等待重试的连接数。 */
     public void setRetryQueue(long size) { retryQueue.set(Math.max(0L, size)); }
+    /** 更新全量核对队列中待处理的配置集订阅键数量。 */
+    public void setReconcileQueue(long size) { reconcileQueue.set(Math.max(0L, size)); }
     /** 更新最近一次消费到的 target_change 游标。 */
     public void setChangeCursor(long cursor) { changeCursor.set(cursor); }
 
