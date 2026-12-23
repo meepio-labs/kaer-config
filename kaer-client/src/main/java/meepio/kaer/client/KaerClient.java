@@ -11,14 +11,40 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Logger;
 
-/** 一个客户端以一条双向 Watch 流订阅多个配置集。网络回调切回同一线程后才改动订阅状态，业务线程通过 current 读取完整快照。 */
+/**
+ * 配置中心原生客户端。
+ *
+ * <p>一个客户端通过一条双向 Watch 流订阅多个配置集。Watch 回调、目标判定和快照安装统一
+ * 由单线程事件循环串行处理；网络快照拉取在独立的有界线程池中并发执行，完成后再回到事件
+ * 循环校验并切换快照。因此单个慢拉取不会阻塞其他配置集，同时同一配置集和连接代次内的
+ * 状态变更仍保持顺序。</p>
+ */
 public final class KaerClient implements AutoCloseable {
     private static final Logger LOG = Logger.getLogger(KaerClient.class.getName());
-    /** 串行处理目标、拉取和安装快照。安装后的通知和周期心跳各自独立调度。 */
+    /** 与分发服务端保持一致的单客户端订阅上限，在本地提前拦截避免连接被反复拒绝。 */
+    public static final int MAX_SUBSCRIPTIONS = 256;
+    /** 快照拉取并发上限；网络等待期间不占用 Watch 事件线程，固定线程数避免订阅规模扩大时线程膨胀。 */
+    private static final int FETCH_WORKERS = Math.max(4, Math.min(16, Runtime.getRuntime().availableProcessors()));
+    /** 单次快照拉取的最长等待时间，超时只影响当前配置集并进入有界退避重试。 */
+    private static final long FETCH_DEADLINE_SECONDS = 3L;
+    /** 可重试拉取失败的基础退避时间，连续失败时指数增长并封顶。 */
+    private static final long FETCH_RETRY_BASE_MILLIS = 500L;
+    private static final long FETCH_RETRY_MAX_MILLIS = 10000L;
+    /** 串行处理目标判定、拉取结果校验和快照安装；网络拉取、业务通知与心跳分别使用独立线程资源。 */
     private final ScheduledExecutorService loop = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r,"kaer-watch"); t.setDaemon(true); return t;
+    });
+    /** 独立快照拉取线程池，只执行 GetSnapshot 网络调用，不直接读写订阅状态。 */
+    private final ExecutorService fetches = Executors.newFixedThreadPool(FETCH_WORKERS, new ThreadFactory() {
+        private final AtomicInteger threadNumber = new AtomicInteger();
+        @Override public Thread newThread(Runnable runnable) {
+            Thread thread = new Thread(runnable, "kaer-fetch-" + threadNumber.incrementAndGet());
+            thread.setDaemon(true);
+            return thread;
+        }
     });
     private final ChangeDispatcher notifications = new ChangeDispatcher(this::notifyListeners);
     private final ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -123,6 +149,14 @@ public final class KaerClient implements AutoCloseable {
     private Channel channel;
     /** 当前 Watch 流的上报端，断开后清空。 */
     private StreamObserver<Wire.ClientReport> stream;
+    /** 仅 Watch 事件线程访问：每个配置集当前正在进行的拉取目标。 */
+    private final Map<String, Wire.Target> inFlightFetches = new HashMap<>();
+    /** 仅 Watch 事件线程访问：拉取期间到达的更新目标，只保留最新一份。 */
+    private final Map<String, Wire.Target> pendingFetches = new HashMap<>();
+    /** 仅 Watch 事件线程访问：可重试失败后已安排的延迟拉取任务。 */
+    private final Map<String, ScheduledFuture<?>> fetchRetries = new HashMap<>();
+    /** 仅 Watch 事件线程访问：每个配置集连续拉取失败次数，用于计算退避间隔。 */
+    private final Map<String, Integer> fetchRetryAttempts = new HashMap<>();
 
     /** 校验实例名并确定专属缓存目录。构造阶段尚未建连，调用方可先登记订阅。 */
     public KaerClient(EndpointProvider provider, String token, String instance, boolean tls, Path cacheRoot) {
@@ -168,8 +202,13 @@ public final class KaerClient implements AutoCloseable {
     }
 
     private void registerSubscription(String dataSetId, SnapshotApplier apply) {
-        if (closed || started || !dataSetId.matches("[a-zA-Z0-9_.-]{1,128}") || bindings.containsKey(dataSetId))
+        if (closed || started || dataSetId == null || !dataSetId.matches("[a-zA-Z0-9_.-]{1,128}")
+                || bindings.containsKey(dataSetId))
             throw new IllegalArgumentException("invalid or duplicate subscription");
+        // 服务端会在单个报告订阅数超过 256 时以 INVALID_ARGUMENT 关闭连接，这里先做本地校验，
+        // 让配置错误在注册阶段明确暴露，而不是启动后反复重连。
+        if (bindings.size() >= MAX_SUBSCRIPTIONS)
+            throw new IllegalArgumentException("subscription limit exceeded: max " + MAX_SUBSCRIPTIONS);
         bindings.put(dataSetId,Objects.requireNonNull(apply));
         progress.put(dataSetId, new Progress());
     }
@@ -345,7 +384,13 @@ public final class KaerClient implements AutoCloseable {
     private void dispatch(Runnable task) {
         if (!closed) try { loop.execute(task); } catch (RejectedExecutionException ignored) { }
     }
-    /** 使当前代次失效并释放通道。鉴权错误结束启动等待，其他错误随机延迟后轮换端点。 */
+    /**
+     * 使当前代次失效并释放通道。
+     *
+     * <p>鉴权、权限和协议参数错误无法通过重试修复，直接结束启动等待并停止重连；
+     * 其余连接故障在短暂随机延迟后轮换端点。断开时清理旧代次的拉取和重试状态，
+     * 晚到的旧代次拉取结果会因 epoch 不匹配被忽略。</p>
+     */
     private void disconnect(long generation, Status status) {
         ManagedChannel previous;
         synchronized (this) {
@@ -356,7 +401,7 @@ public final class KaerClient implements AutoCloseable {
             stream = null;
             previous = transport;
             transport = null;
-            if (lastFailure == Status.Code.UNAUTHENTICATED || lastFailure == Status.Code.PERMISSION_DENIED) {
+            if (isTerminalConnectionFailure(lastFailure)) {
                 ready.completeExceptionally(status.asRuntimeException());
             } else {
                 if (currentEndpoint != null && (lastFailure == Status.Code.UNAVAILABLE || lastFailure == Status.Code.DEADLINE_EXCEEDED))
@@ -364,21 +409,38 @@ public final class KaerClient implements AutoCloseable {
                 loop.schedule(this::connect, 500 + ThreadLocalRandom.current().nextInt(1000), TimeUnit.MILLISECONDS);
             }
         }
+        // 旧连接的拉取任务即使稍后返回，也会在 completeFetch 中因代次不一致被丢弃。
+        clearFetchState();
         if (previous != null) previous.shutdownNow();
     }
-    /** 按通知中的完整目标拉取快照，依次校验身份、应用、写缓存并上报；RPC 失败进入重连流程。 */
+
+    /** 无法通过重试修复的连接级错误：认证/权限失败以及服务端拒绝报告格式。 */
+    private static boolean isTerminalConnectionFailure(Status.Code code) {
+        return code == Status.Code.UNAUTHENTICATED || code == Status.Code.PERMISSION_DENIED
+                || code == Status.Code.INVALID_ARGUMENT;
+    }
+    /** 接收 Watch 下发的目标并在事件线程内判定是否需要拉取快照。 */
     private void receive(Wire.Target t) {
         lastFailure=Status.Code.OK;
         synchronized (this) {
             if (closed) return;
             connectionState = "CONNECTED";
         }
-        String dataSetId=t.getDataSetId();
+        requestSnapshot(t);
+    }
+
+    /**
+     * 校验目标相对于已安装内容的状态，并在没有在途拉取时提交异步网络读取。
+     *
+     * <p>方法只在 Watch 事件线程调用，因此 inFlightFetches、pendingFetches 等状态无需额外加锁。
+     * 同一配置集已有拉取任务时只记录最新待拉取目标，避免重复请求和结果乱序。</p>
+     */
+    private void requestSnapshot(Wire.Target t) {
+        String dataSetId = t.getDataSetId();
         if (!bindings.containsKey(dataSetId)) return;
         // 比较计划修订而非单看内容版本，因为调整灰度比例也会改变某实例应接收的目标。
-        Wire.Target existing=active.get(dataSetId);
-        if (existing != null && (existing.getGeneration() > t.getGeneration()
-                || (existing.getGeneration() == t.getGeneration() && existing.getRevision() > t.getRevision()))) {
+        Wire.Target existing = active.get(dataSetId);
+        if (isOlderTarget(t, existing)) {
             loadFailed(dataSetId, "STALE_TARGET");
             report();
             return;
@@ -386,32 +448,192 @@ public final class KaerClient implements AutoCloseable {
         // 已装入快照与目标摘要相同时，正文内容完全一致。此时只采纳新的目标元数据，
         // 跳过 GetSnapshot 网络拉取，也不重新解析配置或触发业务变更通知。
         if (values.containsKey(dataSetId) && Targets.sameContent(existing, t)) {
+            cancelFetchRetry(dataSetId);
             adoptTarget(dataSetId, t);
             return;
         }
+        // 新目标已经到达，旧的延迟重试不再有意义，统一由本次目标决定是否拉取。
+        cancelFetchRetry(dataSetId);
+        Wire.Target inFlight = inFlightFetches.get(dataSetId);
+        if (inFlight != null) {
+            if (Targets.sameDelivery(inFlight, t) || isOlderTarget(t, inFlight)) return;
+            Wire.Target pending = pendingFetches.get(dataSetId);
+            if (pending == null || !isOlderTarget(t, pending)) pendingFetches.put(dataSetId, t);
+            return;
+        }
+        startFetch(dataSetId, t);
+    }
+
+    /** 比较代次和计划修订，判断候选目标是否比当前基线更旧。 */
+    private static boolean isOlderTarget(Wire.Target candidate, Wire.Target baseline) {
+        if (candidate == null || baseline == null) return false;
+        if (candidate.getGeneration() != baseline.getGeneration())
+            return candidate.getGeneration() < baseline.getGeneration();
+        return candidate.getRevision() < baseline.getRevision();
+    }
+
+    /** 把单集快照拉取提交到有界线程池，捕获当前连接代次和通道供后台线程只读使用。 */
+    private void startFetch(String dataSetId, Wire.Target target) {
+        final long generation;
+        final Channel fetchChannel;
+        synchronized (this) {
+            if (closed) return;
+            generation = epoch;
+            fetchChannel = channel;
+        }
+        if (fetchChannel == null) {
+            loadFailed(dataSetId, "FETCH_FAILED/UNAVAILABLE");
+            report();
+            return;
+        }
+        inFlightFetches.put(dataSetId, target);
         try {
-            Wire.Snapshot snap;
-            try {
-                snap = ClientCalls.blockingUnaryCall(channel, Rpc.FETCH,
-                        CallOptions.DEFAULT.withDeadlineAfter(3, TimeUnit.SECONDS), t);
-            } catch (StatusRuntimeException failure) {
-                loadFailed(dataSetId, "FETCH_FAILED/" + failure.getStatus().getCode().name());
-                disconnect(epoch, failure.getStatus());
+            fetches.execute(() -> {
+                // 后台线程只做网络读取；快照校验、状态切换、缓存和上报全部回到事件线程执行。
+                FetchResult result = fetchSnapshot(fetchChannel, target);
+                dispatch(() -> completeFetch(generation, dataSetId, target, result));
+            });
+        } catch (RejectedExecutionException failure) {
+            inFlightFetches.remove(dataSetId);
+            if (!closed) {
+                loadFailed(dataSetId, "FETCH_REJECTED");
+                report();
+            }
+        }
+    }
+
+    /** 在拉取线程内执行一次阻塞 GetSnapshot 调用，并把 gRPC 状态封装为结果对象。 */
+    private FetchResult fetchSnapshot(Channel targetChannel, Wire.Target target) {
+        try {
+            Wire.Snapshot snapshot = ClientCalls.blockingUnaryCall(targetChannel, Rpc.FETCH,
+                    CallOptions.DEFAULT.withDeadlineAfter(FETCH_DEADLINE_SECONDS, TimeUnit.SECONDS), target);
+            return FetchResult.success(snapshot);
+        } catch (StatusRuntimeException failure) {
+            return FetchResult.failure(failure.getStatus());
+        } catch (RuntimeException failure) {
+            return FetchResult.failure(Status.fromThrowable(failure));
+        }
+    }
+
+    /**
+     * 在事件线程内处理异步拉取结果。
+     *
+     * <p>连接级/鉴权级错误才断开整条 Watch；普通业务失败只标记当前配置集并按错误类型决定是否
+     * 退避重试，其他配置集和当前连接继续工作。</p>
+     */
+    private void completeFetch(long generation, String dataSetId, Wire.Target requested, FetchResult result) {
+        if (closed || generation != epoch) return;
+        Wire.Target currentInFlight = inFlightFetches.remove(dataSetId);
+        if (!requested.equals(currentInFlight)) return;
+        if (!result.success) {
+            Status.Code code = result.status.getCode();
+            if (isConnectionFetchFailure(code)) {
+                disconnect(generation, result.status);
                 return;
             }
-            if (!t.equals(snap.getTarget())) throw new SnapshotValidationException("TARGET_MISMATCH");
+            loadFailed(dataSetId, "FETCH_FAILED/" + code.name());
+            report();
+            Wire.Target pending = pendingFetches.remove(dataSetId);
+            if (pending != null) requestSnapshot(pending);
+            else if (isRetryableFetchFailure(code)) scheduleFetchRetry(generation, dataSetId, requested);
+            return;
+        }
+        cancelFetchRetry(dataSetId);
+        fetchRetryAttempts.remove(dataSetId);
+        try {
+            Wire.Snapshot snap = result.snapshot;
+            if (!requested.equals(snap.getTarget())) throw new SnapshotValidationException("TARGET_MISMATCH");
             // 到此仅说明已取回匹配的响应；校验摘要和执行业务应用回调都在 apply 内完成。
             router.healthy(currentEndpoint);
-            synchronized (this) { fetched.put(dataSetId,t.getVersion()); }
+            synchronized (this) { fetched.put(dataSetId, requested.getVersion()); }
             apply(snap, false);
-            try { cache.save(dataSetId,snap); } catch (IOException e) { LOG.warning("Cache write failed for "+dataSetId); }
-            if (active.keySet().containsAll(requiredDataSetIds)) ready.complete(null);
+            try { cache.save(dataSetId, snap); } catch (IOException e) { LOG.warning("Cache write failed for " + dataSetId); }
+            synchronized (this) {
+                if (active.keySet().containsAll(requiredDataSetIds)) ready.complete(null);
+            }
         } catch (Exception e) {
             String reason = e instanceof SnapshotValidationException ? e.getMessage() : e.getClass().getSimpleName();
             loadFailed(dataSetId, reason);
-            if (existing == null && requiredDataSetIds.contains(dataSetId)) ready.completeExceptionally(e);
+            synchronized (this) {
+                if (!active.containsKey(dataSetId) && requiredDataSetIds.contains(dataSetId))
+                    ready.completeExceptionally(e);
+            }
         }
         report();
+        // 拉取期间到达的更新目标在本次安装完成后立即继续，保证同一配置集按目标顺序推进。
+        Wire.Target pending = pendingFetches.remove(dataSetId);
+        if (pending != null) requestSnapshot(pending);
+    }
+
+    /** 连接级或鉴权级拉取错误会断开 Watch；单集内容/状态错误不进入该分支。 */
+    private static boolean isConnectionFetchFailure(Status.Code code) {
+        return code == Status.Code.UNAUTHENTICATED || code == Status.Code.PERMISSION_DENIED
+                || code == Status.Code.UNAVAILABLE || code == Status.Code.CANCELLED
+                || code == Status.Code.RESOURCE_EXHAUSTED || code == Status.Code.DATA_LOSS;
+    }
+
+    /** 临时性拉取失败允许指数退避重试；目标不匹配等确定性错误等待 Watch 下发新目标。 */
+    private static boolean isRetryableFetchFailure(Status.Code code) {
+        return code == Status.Code.DEADLINE_EXCEEDED || code == Status.Code.INTERNAL
+                || code == Status.Code.UNKNOWN || code == Status.Code.ABORTED;
+    }
+
+    /** 为临时失败的配置集安排带抖动的指数退避重试，避免单集失败后永久停在失败状态。 */
+    private void scheduleFetchRetry(long generation, String dataSetId, Wire.Target target) {
+        if (closed || fetchRetries.containsKey(dataSetId)) return;
+        int attempt = fetchRetryAttempts.merge(dataSetId, 1, Integer::sum);
+        long delay = FETCH_RETRY_BASE_MILLIS << Math.min(attempt - 1, 5);
+        delay = Math.min(FETCH_RETRY_MAX_MILLIS, delay)
+                + ThreadLocalRandom.current().nextLong(FETCH_RETRY_BASE_MILLIS);
+        try {
+            ScheduledFuture<?> future = loop.schedule(() -> retryFetch(generation, dataSetId, target),
+                    delay, TimeUnit.MILLISECONDS);
+            fetchRetries.put(dataSetId, future);
+        } catch (RejectedExecutionException ignored) { }
+    }
+
+    /** 延迟重试到期后重新进入统一目标判定，期间若已断开连接则直接放弃。 */
+    private void retryFetch(long generation, String dataSetId, Wire.Target target) {
+        fetchRetries.remove(dataSetId);
+        if (closed || generation != epoch) return;
+        Wire.Target pending = pendingFetches.remove(dataSetId);
+        requestSnapshot(pending != null ? pending : target);
+    }
+
+    /** 取消某个配置集尚未触发的重试任务；新目标、成功安装或连接切换时调用。 */
+    private void cancelFetchRetry(String dataSetId) {
+        ScheduledFuture<?> retry = fetchRetries.remove(dataSetId);
+        if (retry != null) retry.cancel(false);
+    }
+
+    /** 连接代次失效时清空旧代次拉取与重试引用，调用方必须位于 Watch 事件线程。 */
+    private void clearFetchState() {
+        for (ScheduledFuture<?> retry : fetchRetries.values()) retry.cancel(false);
+        inFlightFetches.clear();
+        pendingFetches.clear();
+        fetchRetries.clear();
+        fetchRetryAttempts.clear();
+    }
+
+    /** 一次 GetSnapshot 调用的不可变结果，成功时携带快照，失败时携带 gRPC 状态。 */
+    private static final class FetchResult {
+        final Wire.Snapshot snapshot;
+        final Status status;
+        final boolean success;
+
+        private FetchResult(Wire.Snapshot snapshot, Status status, boolean success) {
+            this.snapshot = snapshot;
+            this.status = status;
+            this.success = success;
+        }
+
+        static FetchResult success(Wire.Snapshot snapshot) {
+            return new FetchResult(snapshot, Status.OK, true);
+        }
+
+        static FetchResult failure(Status status) {
+            return new FetchResult(null, status, false);
+        }
     }
 
     /**
@@ -422,6 +644,7 @@ public final class KaerClient implements AutoCloseable {
      */
     private synchronized void adoptTarget(String dataSetId, Wire.Target target) {
         if (closed) return;
+        fetchRetryAttempts.remove(dataSetId);
         active.put(dataSetId, target);
         fetched.put(dataSetId, target.getVersion());
         Progress progress = this.progress.get(dataSetId);
@@ -556,11 +779,14 @@ public final class KaerClient implements AutoCloseable {
             previous = transport;
             transport = null;
         }
+        // 先停止事件循环和网络通道，尽快取消在途 gRPC 拉取；最后等待监听器回调退出，
+        // 避免业务回调阻塞期间继续产生新的状态变更。
         heartbeat.shutdownNow();
-        notifications.close();
-        objectBindings.close();
         loop.shutdownNow();
         if (previous != null) previous.shutdownNow();
+        fetches.shutdownNow();
+        notifications.close();
+        objectBindings.close();
         router.close();
     }
 }
