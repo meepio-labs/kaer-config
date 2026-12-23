@@ -1,0 +1,24 @@
+README.md
+  h_3407f4a8b1f0e2 332-333
+docs/架构设计.md
+  h_3407f4a8b1f0e2 5,83,406,408,416-417,438
+kaer-client/src/main/java/meepio/kaer/client/ChangeDispatcher.java
+  h_3407f4a8b1f0e2 9-13,15-21,23,25-26,28-30,39-44,46-58,63,76,82,103-110,114-130
+kaer-client/src/main/java/meepio/kaer/client/KaerClient.java
+  h_3407f4a8b1f0e2 14,17-24,27-36,40-48,152-159,205-206,208-211,387-393,404,412-413,416-422,429-439,442-443,451,455-506,508-531,534-545,548,550-553,557-560,563-636,647,782-783,787-789
+kaer-client/src/test/java/meepio/kaer/client/ChangeDispatcherTest.java
+  h_3407f4a8b1f0e2 9,52-109
+kaer-client/src/test/java/meepio/kaer/client/KaerClientFetchTest.java
+  h_3407f4a8b1f0e2 1-228
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6566909924d2c5a458ae6a5aa03704e0bdcbe2f8",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
