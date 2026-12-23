@@ -1,0 +1,76 @@
+README.md
+  h_3407f4a8b1f0e2 20,24,311,313,342
+docs/架构设计.md
+  h_3407f4a8b1f0e2 64,81-82,88,131-132,136,330,405,408,414-418,422,426-427,430
+kaer-console/src/ReleaseHistory.vue
+  h_3407f4a8b1f0e2 8
+kaer-console/src/main/resources/static/assets/index-CQf8j0UC.css
+  h_3407f4a8b1f0e2 1
+kaer-console/src/main/resources/static/assets/index-Usc8MTaL.js
+  h_3407f4a8b1f0e2 133
+kaer-console/src/main/resources/static/index.html
+  h_3407f4a8b1f0e2 2-3
+kaer-server/src/main/java/meepio/kaer/server/api/ConsoleApi.java
+  h_3407f4a8b1f0e2 115
+kaer-server/src/main/java/meepio/kaer/server/api/Drafts.java
+  h_3407f4a8b1f0e2 53-54
+kaer-server/src/main/java/meepio/kaer/server/auth/Access.java
+  h_3407f4a8b1f0e2 14-15,23-28,31-32,36-47,50-57,59-61,69,72-94,118-130
+kaer-server/src/main/java/meepio/kaer/server/distribution/Distribution.java
+  h_3407f4a8b1f0e2 14,24,30-33,42,44-46,54-65,74-75,78-79,83,88-95,102-105,135,138-260,267-271,273-276,281-282,293-316,318-375,380,382
+kaer-server/src/main/java/meepio/kaer/server/draft/DraftService.java
+  h_3407f4a8b1f0e2 82-87,95
+kaer-server/src/main/java/meepio/kaer/server/release/ReleaseCommand.java
+  h_3407f4a8b1f0e2 6
+kaer-server/src/main/java/meepio/kaer/server/release/ReleaseService.java
+  h_3407f4a8b1f0e2 78,83-91,93,99-104,106,143-150,253-255,261-262
+kaer-server/src/main/java/meepio/kaer/server/site/Replication.java
+  h_3407f4a8b1f0e2 108-109,138-139,141-142
+kaer-server/src/main/java/meepio/kaer/server/site/SiteApi.java
+  h_3407f4a8b1f0e2 25-26
+kaer-server/src/main/java/meepio/kaer/server/site/SiteControl.java
+  h_3407f4a8b1f0e2 156-157
+kaer-server/src/main/java/meepio/kaer/server/support/ApiErrors.java
+  h_3407f4a8b1f0e2 1-91
+kaer-server/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 8-14
+kaer-storage/src/main/java/meepio/kaer/storage/SchemaMigrationRunner.java
+  h_3407f4a8b1f0e2 1-232
+kaer-storage/src/main/java/meepio/kaer/storage/StorageConfiguration.java
+  h_3407f4a8b1f0e2 9-10,26-38
+kaer-storage/src/main/java/meepio/kaer/storage/mapper/ReleaseMapper.java
+  h_3407f4a8b1f0e2 54-65
+kaer-storage/src/main/resources/kaer-schema-mysql.sql
+  h_3407f4a8b1f0e2 18,22-27
+kaer-storage/src/main/resources/kaer-schema.sql
+  h_3407f4a8b1f0e2 18,22-28
+kaer-storage/src/main/resources/meepio/kaer/storage/mapper/ReleaseMapper.xml
+  h_3407f4a8b1f0e2 45,62-74,109
+kaer-storage/src/main/resources/migrations/V1__baseline_h2.sql
+  h_3407f4a8b1f0e2 1-142
+kaer-storage/src/main/resources/migrations/V1__baseline_mysql.sql
+  h_3407f4a8b1f0e2 1-104
+kaer-storage/src/main/resources/migrations/V2__publication_operator_h2.sql
+  h_3407f4a8b1f0e2 1
+kaer-storage/src/main/resources/migrations/V2__publication_operator_mysql.sql
+  h_3407f4a8b1f0e2 1-11
+kaer-storage/src/main/resources/migrations/V3__target_change_h2.sql
+  h_3407f4a8b1f0e2 1-5
+kaer-storage/src/main/resources/migrations/V3__target_change_mysql.sql
+  h_3407f4a8b1f0e2 1-6
+kaer-storage/src/main/resources/migrations/mysql-add-publication-operator.sql
+  h_3407f4a8b1f0e2 1-12
+kaer-storage/src/main/resources/migrations/mysql-add-target-change.sql
+  h_3407f4a8b1f0e2 1-6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b8adc50461072657e6b7ae7801a5b7c1d24839b7",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
