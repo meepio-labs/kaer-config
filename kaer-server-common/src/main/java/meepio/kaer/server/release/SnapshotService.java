@@ -13,18 +13,35 @@ import org.springframework.web.server.ResponseStatusException;
 public class SnapshotService {
     /** 读取快照和与计划一致的目标版本投影。 */
     private final ReleaseMapper releases;
+    /** 缓存不可变快照正文，合并同一版本的并发 GetSnapshot 加载。 */
+    private final SnapshotContentCache contentCache;
 
-    /** 接入当前机房的快照存储。 */
-    public SnapshotService(ReleaseMapper releases) {
+    /** 接入当前机房的快照存储和正文缓存。 */
+    public SnapshotService(ReleaseMapper releases, SnapshotContentCache contentCache) {
         this.releases = releases;
+        this.contentCache = contentCache;
     }
 
-    /** 返回指定版本的完整原始字节，供 gRPC 拉取或控制台文本查看。 */
+    /**
+     * 返回指定版本的完整原始字节，供 gRPC 拉取或控制台文本查看。
+     *
+     * <p>正文只在已提交版本上读取，且快照不可变，因此通过缓存减少大字段查询；缺失版本继续保持
+     * HTTP 404 语义，不会被缓存成有效内容。</p>
+     */
     public byte[] content(String scope, String dataSetId, long version) {
-        return snapshot(scope, dataSetId, version).content;
+        return contentCache.get(scope, dataSetId, version, () -> {
+            SnapshotRow row = releases.snapshot(scope, dataSetId, version);
+            if (row == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "unknown snapshot");
+            return row.content;
+        });
     }
 
-    /** 按隔离范围、配置集、版本精确查询，缺失时返回 HTTP 404。 */
+    /**
+     * 按隔离范围、配置集、版本精确查询，缺失时返回 HTTP 404。
+     *
+     * <p>发布事务会读取同一事务内刚写入但尚未提交的快照做差异与指纹计算，因此这里保持直查数据库，
+     * 不进入正文缓存，避免事务回滚后留下尚未提交的缓存内容。</p>
+     */
     public SnapshotRow snapshot(String scope, String dataSetId, long version) {
         SnapshotRow row = releases.snapshot(scope, dataSetId, version);
         if (row == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "unknown snapshot");

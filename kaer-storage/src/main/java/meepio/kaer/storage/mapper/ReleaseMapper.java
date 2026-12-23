@@ -65,6 +65,9 @@ public interface ReleaseMapper {
     /** 返回当前最大变更 ID，节点启动时用它作为增量起点。 */
     long latestChangeId();
 
+    /** 按创建时间分批删除超出保留期的分发变更游标，单批最多 500 条。 */
+    int purgeChangesBefore(@Param("days") int days);
+
     /** 追加供副本重放的原始命令，与计划更新在同一事务提交。 */
     void appendEvent(@Param("scope") String scope,
             @Param("dataSetId") String dataSetId,

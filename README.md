@@ -329,6 +329,8 @@ public class OrderConfigListener {
 
 服务端按 `target_change` 自增游标每秒增量扫描发布与站点变更，通过 `scope/dataSetId` 订阅索引只刷新受影响的连接，并每 30 秒全量核对一次作为兜底，通过 gRPC 通知 Java SDK。SDK 拉取并校验快照，替换当前配置后通知 Starter。Starter 更新已有 Bean 的匹配绑定，随后通知 Kaer 监听方法并发布兼容用的 Spring 事件。转换失败会记录字段名并保留该绑定旧值。实例 ACK 表示 SDK 已安装快照。多个字段与业务资源需要整体校验和一次切换时，使用核心 SDK 的 subscribe 回调。
 
+分发链路在异常和压力下保留有界处理能力：分发队列满、流暂不可写或目标计划查询失败时，受影响的配置集进入有界重试队列并按 `kaer.distribution.retry-batch-size`（默认 128）分批重试；全量核对按 `kaer.distribution.reconcile-batch-size`（默认 128）滚动执行，上一轮未完成时不会启动新一轮。实例上报由独立有界线程池异步持久化（`kaer.distribution.report-threads` 默认 2，`kaer.distribution.report-queue` 默认 2048），同一连接连续上报只保留最新一份，持久化失败只记录日志和指标，不关闭 Watch 连接。`GetSnapshot` 正文按 `scope + dataSetId + version` 进入 `SnapshotContentCache`，采用有界 LRU（`kaer.snapshot.cache.max-entries`、`kaer.snapshot.cache.max-bytes`）、TTL（`kaer.snapshot.cache-ttl-ms`）和并发 single-flight，未发布或读取失败的内容不缓存。`target_change` 由分发面定时按保留期分批清理（`kaer.distribution.change-retention-days` 默认 7 天、`kaer.distribution.change-cleanup-batches` 默认 10）。`GET /internal/metrics` 补充了快照缓存、上报队列与合并、重试队列、变更游标和清理等指标。
+
 首次明确的网络故障可使用有效磁盘快照启动；权限拒绝不触发降级。正常使用 TLS 时设置服务端 kaer.grpc.cert 和 kaer.grpc.key，客户端保持默认 TLS 并信任签发 CA。生产环境建议同时设置 `kaer.grpc.require-tls=true`，缺少证书或私钥时服务端将直接拒绝启动，避免静默退化为明文。管理 HTTP 及机房复制链路的 HTTPS 可通过平台网关或 Spring Boot 的 server.ssl 配置启用。管理 API 的异常响应已统一为受控错误结构，并关闭了 `server.error.include-message` 与 `server.error.include-stacktrace`，不会向调用方透出框架内部异常和堆栈。
 
 ## 跨节点运行
@@ -361,7 +363,7 @@ kaer.replica.token=${KAER_PEER_TOKEN}
 
 服务端同时按模块和包职责划分：`kaer-server-common` 提供 `auth`、`support`、共享 `release` 模型与快照、`instance` 在线状态和 `observability`；`kaer-control` 提供 `api`、`draft`、发布 `release` 和 `site`；`kaer-distributor` 提供 `distribution` 与实例维护定时任务。各模块继续使用 `meepio.kaer.server` 包路径，以保持内部可见性、现有测试导入和 Spring 组件扫描一致。存储层按 `mapper` 与 `model` 分包。`kaer-client` 暂保持单一包，`ChangeDispatcher`、`ObjectBindings`、`SnapshotCache` 等内部状态机依赖包私有可见性，拆包会把这些实现暴露为 public API。控制台当前只有 4 个类，协议模块是生成源码，均暂不增加层级。
 
-[正式架构设计](docs/架构设计.md)（v1.2，2026-12-23）补充了控制面/分发面进程拆分、当前通知链路与协议、`target_change` 增量游标与订阅索引协作、百分比/IP 灰度实现、可靠性机制和上线前已知边界。本实现已覆盖发布、订阅、灰度、审批、回滚和只读副本的核心链路。企业 OIDC 登录与目录同步、完整租户/成员/RBAC 工作台、机房 ACK 汇总、自动故障切主、生产容量与灾备验收仍在设计范围内。协议当前支持整集发布及字段删除；已支持人工接管发布代次，配置集撤销墓碑待实现。
+[正式架构设计](docs/架构设计.md)（v1.3，2026-12-23）补充了控制面/分发面进程拆分、当前通知链路与协议、`target_change` 增量游标与订阅索引协作、百分比/IP 灰度实现、可靠性机制和上线前已知边界。本实现已覆盖发布、订阅、灰度、审批、回滚和只读副本的核心链路。企业 OIDC 登录与目录同步、完整租户/成员/RBAC 工作台、机房 ACK 汇总、自动故障切主、生产容量与灾备验收仍在设计范围内。协议当前支持整集发布及字段删除；已支持人工接管发布代次，配置集撤销墓碑待实现。
 ### 控制台变更对比与实例 IP
 
 编辑字段时会按 key、格式和文本对比加载时的快照。发布记录可任选两个内容版本逐项比较。编辑期间控制台每 15 秒检查一次当前配置集修订，发现新发布时保留当前输入并提供远端差异入口。实例回报的客户端 IP 来自 gRPC 连接对端；穿过四层代理时可能显示代理地址。老报告在该客户端再次上报后补齐。升级已有 MySQL 库时先执行 kaer-storage/src/main/resources/migrations/mysql-add-instance-ip.sql 一次，再启动新版 Server。

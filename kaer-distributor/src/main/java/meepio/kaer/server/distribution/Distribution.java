@@ -21,6 +21,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.annotation.PostConstruct;
 import javax.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Value;
@@ -37,7 +38,9 @@ import org.slf4j.LoggerFactory;
  *   <li>轮询线程只读取 target_change 增量游标，失效本地计划缓存并标记待刷新连接；</li>
  *   <li>目标计划按工作空间和配置集缓存，同一配置集下的所有连接共享一次数据库查询结果；</li>
  *   <li>有界分发线程池异步执行目标计算和下行通知，单个连接每轮只处理有限数量的配置集；</li>
- *   <li>下行写入使用独立发送锁，订阅状态使用连接对象锁，避免 gRPC 写入阻塞状态更新。</li>
+ *   <li>下行写入使用独立发送锁，订阅状态使用连接对象锁，避免 gRPC 写入阻塞状态更新；</li>
+ *   <li>实例报告异步合并持久化，gRPC 上行回调线程不等待数据库事务；</li>
+ *   <li>分发线程池满时进入有界消费的背压重试队列，全量核对按滚动队列分批执行。</li>
  * </ol>
  */
 @Component
@@ -61,6 +64,12 @@ public class Distribution implements ServerInterceptor {
     private final Set<Watch> watches = ConcurrentHashMap.newKeySet();
     /** 按 scope + "/" + dataSetId 建立的在线订阅索引，收到变更时只唤醒相关连接。 */
     private final Map<String, Set<Watch>> subscribers = new ConcurrentHashMap<>();
+    /** 分发线程池满时暂存待刷新连接的重试队列，由轮询线程每轮限量消费形成背压。 */
+    private final ConcurrentLinkedQueue<Watch> retryQueue = new ConcurrentLinkedQueue<>();
+    /** 重试队列去重集合，确保同一条连接最多排队一次，避免重复占用队列容量。 */
+    private final Set<Watch> retryQueued = ConcurrentHashMap.newKeySet();
+    /** 滚动全量核对待处理连接队列，每轮只消费有限数量，避免一次唤醒全部在线连接。 */
+    private final ConcurrentLinkedQueue<Watch> reconcileQueue = new ConcurrentLinkedQueue<>();
     /** 单线程调度器负责增量轮询 target_change 和低频全量核对，避免多线程同时维护游标。 */
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(runnable -> {
         Thread thread = new Thread(runnable, "kaer-distribution-poll");
@@ -81,6 +90,8 @@ public class Distribution implements ServerInterceptor {
     private final KaerMetrics metrics;
     /** 异步执行目标计算与 gRPC 下行通知的有界线程池，启动阶段创建，关闭阶段销毁。 */
     private volatile ThreadPoolExecutor dispatch;
+    /** 异步持久化实例报告的有界线程池，把数据库事务从 gRPC 上行回调线程隔离。 */
+    private volatile ThreadPoolExecutor reportExecutor;
     /** 是否已经完成启动，防止重复注册 gRPC 服务。 */
     private final AtomicBoolean started = new AtomicBoolean();
     /** 服务是否已经进入关闭流程；关闭后拒绝新的调度和发送。 */
@@ -99,6 +110,14 @@ public class Distribution implements ServerInterceptor {
     @Value("${kaer.distribution.dispatch-queue:4096}") int dispatchQueueCapacity = 4096;
     /** 单条连接每次调度最多处理的配置集数量，避免订阅很多配置集的连接长期占用分发线程。 */
     @Value("${kaer.distribution.flush-batch-size:32}") int flushBatchSize = 32;
+    /** 单轮轮询最多从背压重试队列取出的连接数。 */
+    @Value("${kaer.distribution.retry-batch-size:128}") int retryBatchSize = 128;
+    /** 单轮轮询最多从滚动全量核对队列处理的连接数。 */
+    @Value("${kaer.distribution.reconcile-batch-size:128}") int reconcileBatchSize = 128;
+    /** 异步持久化实例报告的线程数，避免数据库慢事务阻塞连接上行处理。 */
+    @Value("${kaer.distribution.report-threads:2}") int reportThreads = 2;
+    /** 异步持久化实例报告的队列容量；队列满时保留最新报告，等待下一次心跳覆盖重试。 */
+    @Value("${kaer.distribution.report-queue:2048}") int reportQueueCapacity = 2048;
     /** 上一次全量核对时间，只由调度线程读写。 */
     private long lastReconcileAt;
     /** gRPC 服务监听地址。 */
@@ -148,6 +167,17 @@ public class Distribution implements ServerInterceptor {
         };
         dispatch = new ThreadPoolExecutor(threads, threads, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<Runnable>(queueSize), threadFactory, new ThreadPoolExecutor.AbortPolicy());
+        // 报告持久化使用独立线程池，与目标分发隔离，避免数据库慢事务反向阻塞连接上行回调。
+        int reportWorkers = Math.max(1, reportThreads);
+        int reportQueueSize = Math.max(1, reportQueueCapacity);
+        final AtomicInteger reportThreadNumber = new AtomicInteger();
+        ThreadFactory reportThreadFactory = runnable -> {
+            Thread thread = new Thread(runnable, "kaer-distribution-report-" + reportThreadNumber.incrementAndGet());
+            thread.setDaemon(true);
+            return thread;
+        };
+        reportExecutor = new ThreadPoolExecutor(reportWorkers, reportWorkers, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<Runnable>(reportQueueSize), reportThreadFactory, new ThreadPoolExecutor.AbortPolicy());
         ServerServiceDefinition service = ServerServiceDefinition.builder(Rpc.SERVICE)
                 .addMethod(Rpc.WATCH, ServerCalls.asyncBidiStreamingCall(this::watch))
                 .addMethod(Rpc.FETCH, ServerCalls.asyncUnaryCall(this::fetch))
@@ -176,7 +206,23 @@ public class Distribution implements ServerInterceptor {
         Server currentServer = server;
         if (currentServer != null) currentServer.shutdownNow();
         for (Watch watch : new ArrayList<>(watches)) removeWatch(watch);
-        metrics.updateDistributionState(0, 0, 0, 0, 0, changeCursor);
+        retryQueue.clear();
+        retryQueued.clear();
+        reconcileQueue.clear();
+        // 已提交的报告任务允许在短时间窗口内完成落库，关闭后不再调度新的报告任务。
+        ThreadPoolExecutor reports = reportExecutor;
+        if (reports != null) {
+            reports.shutdown();
+            try {
+                if (!reports.awaitTermination(1, TimeUnit.SECONDS)) reports.shutdownNow();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                reports.shutdownNow();
+            }
+        }
+        metrics.setDispatchQueue(0);
+        metrics.setRetryQueue(0);
+        metrics.setChangeCursor(changeCursor);
     }
 
     /** 认证 token 并校验实例头，将授权 scope 和实例标识放入调用上下文。 */
@@ -244,9 +290,10 @@ public class Distribution implements ServerInterceptor {
     }
 
     /**
-     * 单轮调度：消费增量变更、按周期全量核对，最后唤醒所有仍有待刷新配置集的连接。
+     * 单轮调度：消费增量变更、滚动执行全量核对并限量消费背压重试队列。
      *
-     * <p>轮询线程只做轻量标记和调度，不执行目标计算和 gRPC 写入，因此不会被慢连接或慢 SQL 长时间占住。</p>
+     * <p>轮询线程只做轻量标记和调度，不执行目标计算和 gRPC 写入，因此不会被慢连接或慢 SQL 长时间占住。
+     * 全量核对和重试队列都按批次消费，在线连接很多时不会在单轮内一次性唤醒所有连接。</p>
      */
     private void poll() {
         if (stopped.get()) return;
@@ -256,9 +303,9 @@ public class Distribution implements ServerInterceptor {
             try {
                 boolean firstCursor = ensureCursor();
                 if (firstCursor) {
-                    // 首次拿到游标前建立的订阅可能错过窗口期内的变更，清空计划缓存并统一标记一次全量刷新。
+                    // 首次拿到游标前建立的订阅可能错过窗口期内的变更，清空计划缓存并启动一轮滚动核对。
                     plans.invalidateAll();
-                    markAllWatchesPending();
+                    beginReconcileRound();
                 }
                 drainChanges();
             } catch (RuntimeException e) {
@@ -267,17 +314,17 @@ public class Distribution implements ServerInterceptor {
                 LOG.warn("incremental target change scan failed", e);
             }
             long now = System.currentTimeMillis();
-            if (now - lastReconcileAt >= Math.max(pollMillis, reconcileMillis)) {
+            // 上一轮滚动核对尚未结束时暂不开启新一轮，避免在线规模大时队列被反复清空导致尾部连接长期轮不到。
+            if (now - lastReconcileAt >= Math.max(pollMillis, reconcileMillis) && reconcileQueue.isEmpty()) {
                 lastReconcileAt = now;
                 // 全量核对同时失效计划缓存，兜底漏消费变更或外部直接改库导致的缓存漂移。
                 plans.invalidateAll();
-                markAllWatchesPending();
                 metrics.reconcile();
+                beginReconcileRound();
             }
-            for (Watch watch : watches) {
-                if (watch.hasPending()) watch.requestDispatch();
-            }
-            updateDistributionMetrics();
+            drainReconcileBatch();
+            drainRetryBatch();
+            updateSchedulerMetrics();
         } catch (RuntimeException e) {
             success = false;
             LOG.warn("distribution poll failed", e);
@@ -359,9 +406,50 @@ public class Distribution implements ServerInterceptor {
         }
     }
 
-    /** 把所有在线流当前订阅的配置集标记为待刷新，用于首次游标和全量核对。 */
-    private void markAllWatchesPending() {
-        for (Watch watch : watches) watch.markAllPending();
+    /** 清空上一轮残余并记录当前全部在线连接，开始一轮滚动全量核对。 */
+    private void beginReconcileRound() {
+        reconcileQueue.clear();
+        reconcileQueue.addAll(watches);
+    }
+
+    /** 从滚动核对队列取出有限数量连接，标记其全部订阅待刷新，避免一次遍历全部连接。 */
+    private void drainReconcileBatch() {
+        int limit = Math.max(1, reconcileBatchSize);
+        for (int i = 0; i < limit && !stopped.get(); i++) {
+            Watch watch = reconcileQueue.poll();
+            if (watch == null) return;
+            // 核对队列排入后连接可能已经关闭，跳过已移除的流避免无意义调度。
+            if (!watches.contains(watch)) continue;
+            watch.markAllPending();
+        }
+    }
+
+    /** 从背压重试队列取出有限数量连接重新提交分发，仍未成功提交的连接会再次回到队尾。 */
+    private void drainRetryBatch() {
+        int limit = Math.max(1, retryBatchSize);
+        for (int i = 0; i < limit && !stopped.get(); i++) {
+            Watch watch = retryQueue.poll();
+            if (watch == null) return;
+            retryQueued.remove(watch);
+            // 连接已关闭或 pending 已被其他路径处理时无需再次提交。
+            if (!watches.contains(watch) || !watch.hasPending()) continue;
+            watch.requestOrQueue();
+        }
+    }
+
+    /** 把因线程池满被拒绝的连接加入重试队列，同一连接最多保留一个排队引用。 */
+    private void enqueueRetry(Watch watch) {
+        if (stopped.get() || !retryQueued.add(watch)) return;
+        retryQueue.offer(watch);
+        metrics.setRetryQueue(retryQueue.size());
+    }
+
+    /** 以常数时间刷新调度队列、重试队列和变更游标仪表，不再每秒全量遍历在线连接。 */
+    private void updateSchedulerMetrics() {
+        ThreadPoolExecutor pool = dispatch;
+        metrics.setDispatchQueue(pool == null ? 0 : pool.getQueue().size());
+        metrics.setRetryQueue(retryQueue.size());
+        metrics.setChangeCursor(changeCursor);
     }
 
     /** 把一个配置集订阅加入索引，使其后续能收到定向刷新。 */
@@ -405,8 +493,11 @@ public class Distribution implements ServerInterceptor {
             if (watch.closed) return false;
             watch.closed = true;
             subscriptions = new ArrayList<>(watch.subscribed);
+            int beforePending = watch.pending.size();
             watch.subscribed.clear();
             watch.pending.clear();
+            // 关闭连接时同步扣减待刷新配置集指标，保证增量仪表与服务实际状态一致。
+            watch.pendingChanged(beforePending);
             watch.sent.clear();
             watch.last = null;
             watch.wakeAgain.set(false);
@@ -416,25 +507,6 @@ public class Distribution implements ServerInterceptor {
         metrics.subscriptionsRemoved(subscriptions.size());
         metrics.watchClosed();
         return true;
-    }
-
-    /** 刷新在线连接、订阅和 pending 数量，供 Prometheus 抓取当前真实状态。 */
-    private void updateDistributionMetrics() {
-        long subscriptionCount = 0;
-        long pendingWatchCount = 0;
-        long pendingDataSetCount = 0;
-        for (Watch watch : watches) {
-            Counts counts = watch.counts();
-            subscriptionCount += counts.subscriptions;
-            if (counts.pending > 0) {
-                pendingWatchCount++;
-                pendingDataSetCount += counts.pending;
-            }
-        }
-        ThreadPoolExecutor pool = dispatch;
-        long queueSize = pool == null ? 0 : pool.getQueue().size();
-        metrics.updateDistributionState(watches.size(), subscriptionCount, pendingWatchCount,
-                pendingDataSetCount, queueSize, changeCursor);
     }
 
     /** 单个目标发送结果，用于决定继续处理当前批、等待下一轮还是结束连接。 */
@@ -449,15 +521,16 @@ public class Distribution implements ServerInterceptor {
         STOP
     }
 
-    /** 单条连接订阅数和待刷新数量的快照，供轮询线程更新全局仪表。 */
-    private static final class Counts {
-        final int subscriptions;
-        final int pending;
-
-        Counts(int subscriptions, int pending) {
-            this.subscriptions = subscriptions;
-            this.pending = pending;
-        }
+    /** 单次分发提交结果，用于区分已提交、已有任务、需要背压重试和服务已关闭。 */
+    private enum DispatchResult {
+        /** 已成功提交到分发线程池。 */
+        SUBMITTED,
+        /** 当前连接已有排队或执行中的分发任务，无需重复提交。 */
+        ALREADY_SCHEDULED,
+        /** 分发线程池已满或尚未初始化，需要进入重试队列等待下一轮。 */
+        REJECTED,
+        /** 服务正在关闭，拒绝新的分发任务。 */
+        STOPPED
     }
 
     /** 一条双向流的状态，实例报告与异步分发线程通过连接级状态锁协调订阅和目标进度。 */
@@ -479,6 +552,10 @@ public class Distribution implements ServerInterceptor {
         private final AtomicBoolean scheduled = new AtomicBoolean();
         /** 任务执行期间是否又收到新的失效/变更标记，确保发送完当前批后继续刷新最新计划。 */
         private final AtomicBoolean wakeAgain = new AtomicBoolean();
+        /** 最近一份尚未异步落库的实例报告；连续心跳只保留最新一份，降低数据库写入压力。 */
+        private final AtomicReference<Wire.ClientReport> pendingReport = new AtomicReference<>();
+        /** 是否已有报告持久化任务在执行或排队，保证同一连接的报告按顺序串行落库。 */
+        private final AtomicBoolean reportScheduled = new AtomicBoolean();
         /** 流是否已结束，结束后拒绝新的订阅注册和目标发送。 */
         private boolean closed;
         /** 最近通过检查的订阅报告，用于确定需扫描哪些集。 */
@@ -496,22 +573,14 @@ public class Distribution implements ServerInterceptor {
         @Override
         public void onNext(Wire.ClientReport report) {
             try {
-                if (!instance.equals(report.getInstance()) || report.getSubscriptionsCount() > 256) {
-                    throw new IllegalArgumentException();
-                }
-                RequestValidation.name(report.getBoot());
-                for (Wire.Subscription sub : report.getSubscriptionsList()) {
-                    RequestValidation.name(sub.getDataSetId());
-                    RequestValidation.check(sub.getNotifyError().length() <= 256 && sub.getLoadState().length() <= 24,
-                            "notification report field too long");
-                    RequestValidation.check(sub.getError().length() <= 256, "error too long");
-                }
-                instances.report(scope, clientIp, report);
-            } catch (Exception e) {
+                validateReport(report);
+            } catch (RuntimeException e) {
                 metrics.reportRejected();
                 if (removeWatch(this)) closeWithError(Status.INVALID_ARGUMENT);
                 return;
             }
+            // 格式校验通过后先进入异步持久化槽，gRPC 上行回调线程不再等待数据库事务提交。
+            offerReport(report);
             List<String> added = new ArrayList<>();
             List<String> removed = new ArrayList<>();
             synchronized (this) {
@@ -521,6 +590,7 @@ public class Distribution implements ServerInterceptor {
                 for (Wire.Subscription sub : report.getSubscriptionsList()) next.add(sub.getDataSetId());
                 for (String old : subscribed) if (!next.contains(old)) removed.add(old);
                 for (String now : next) if (!subscribed.contains(now)) added.add(now);
+                int beforePending = pending.size();
                 subscribed.clear();
                 subscribed.addAll(next);
                 pending.retainAll(next);
@@ -529,31 +599,108 @@ public class Distribution implements ServerInterceptor {
                 for (String dataSetId : removed) unregister(this, dataSetId);
                 for (String dataSetId : added) register(this, dataSetId);
                 pending.addAll(added);
+                // 订阅集合变化可能同时移除和新增 pending 项，这里统一按前后净差量维护全局指标。
+                pendingChanged(beforePending);
                 if (!added.isEmpty()) wakeAgain.set(true);
             }
             if (!added.isEmpty()) metrics.subscriptionsAdded(added.size());
             if (!removed.isEmpty()) metrics.subscriptionsRemoved(removed.size());
-            if (!added.isEmpty() || hasPending()) requestDispatch();
+            if (!added.isEmpty() || hasPending()) requestOrQueue();
+        }
+
+        /** 校验实例报告的实例标识、启动号、订阅数量和错误字段长度，非法报告直接拒绝并关闭连接。 */
+        private void validateReport(Wire.ClientReport report) {
+            if (report == null || !instance.equals(report.getInstance()) || report.getSubscriptionsCount() > 256) {
+                throw new IllegalArgumentException();
+            }
+            RequestValidation.name(report.getBoot());
+            for (Wire.Subscription sub : report.getSubscriptionsList()) {
+                RequestValidation.name(sub.getDataSetId());
+                RequestValidation.check(sub.getNotifyError().length() <= 256 && sub.getLoadState().length() <= 24,
+                        "notification report field too long");
+                RequestValidation.check(sub.getError().length() <= 256, "error too long");
+            }
+        }
+
+        /**
+         * 把报告放入每连接唯一的待持久化槽，并确保同一时刻最多只有一个异步落库任务。
+         *
+         * <p>上一次报告尚未落库时，新报告直接覆盖旧报告并累加合并计数，避免慢数据库导致任务无限堆积；
+         * 实例状态始终以最新序号和最新生效版本为准，被合并的旧报告无需再写库。</p>
+         */
+        private void offerReport(Wire.ClientReport report) {
+            Wire.ClientReport previous = pendingReport.getAndSet(report);
+            if (previous != null) {
+                metrics.reportCoalesced();
+            }
+            if (reportScheduled.compareAndSet(false, true)) {
+                scheduleReport();
+            }
+        }
+
+        /** 把报告持久化任务提交到独立线程池；线程池满时保留最新报告，等待下一次心跳覆盖后重试。 */
+        private void scheduleReport() {
+            ThreadPoolExecutor pool = reportExecutor;
+            if (stopped.get() || pool == null) {
+                reportScheduled.set(false);
+                return;
+            }
+            try {
+                pool.execute(this::drainReports);
+            } catch (RejectedExecutionException e) {
+                reportScheduled.set(false);
+                metrics.reportQueueRejected();
+            }
+        }
+
+        /**
+         * 异步持久化最新一份实例报告。
+         *
+         * <p>写入失败不关闭长连接，也不回滚已经更新的本地订阅索引；保留的 pendingReport 会在下一次心跳
+         * 到达时被新报告覆盖并再次调度，避免数据库短暂抖动误杀正常的配置分发连接。</p>
+         */
+        private void drainReports() {
+            try {
+                Wire.ClientReport report = pendingReport.getAndSet(null);
+                if (report == null) return;
+                try {
+                    instances.report(scope, clientIp, report);
+                } catch (RuntimeException e) {
+                    metrics.reportPersistFailed();
+                    LOG.warn("failed to persist instance report for {}/{}", scope, instance, e);
+                }
+            } finally {
+                reportScheduled.set(false);
+                // 写入期间如果又有新报告到达，重新提交一次任务；服务关闭后不再发起新的调度。
+                if (!stopped.get() && pendingReport.get() != null
+                        && reportScheduled.compareAndSet(false, true)) {
+                    scheduleReport();
+                }
+            }
         }
 
         /** 标记单个配置集需要重新计算目标；即使已在 pending 中也设置唤醒标记，防止旧计划发送期间丢失失效。 */
         void markPending(String dataSetId) {
             synchronized (this) {
                 if (closed || !subscribed.contains(dataSetId)) return;
+                int beforePending = pending.size();
                 pending.add(dataSetId);
+                pendingChanged(beforePending);
                 wakeAgain.set(true);
             }
-            requestDispatch();
+            requestOrQueue();
         }
 
         /** 标记当前全部订阅需要重新计算目标，用于全量核对和站点级变更。 */
         void markAllPending() {
             synchronized (this) {
                 if (closed || last == null || subscribed.isEmpty()) return;
+                int beforePending = pending.size();
                 pending.addAll(subscribed);
+                pendingChanged(beforePending);
                 wakeAgain.set(true);
             }
-            requestDispatch();
+            requestOrQueue();
         }
 
         /** 判断当前连接是否仍有待刷新配置集。 */
@@ -563,31 +710,51 @@ public class Distribution implements ServerInterceptor {
             }
         }
 
-        /** 读取当前连接订阅数和 pending 数的轻量快照，供轮询线程更新仪表。 */
-        Counts counts() {
-            synchronized (this) {
-                return new Counts(subscribed.size(), pending.size());
+        /**
+         * 在持有连接状态锁时按前后差量更新待刷新指标。
+         *
+         * <p>pending 从 0 变为非 0 时表示连接首次进入待刷新状态，反向变化表示连接已清空待刷新任务；
+         * 同时累加配置集总数变化，避免轮询线程每秒全量遍历所有连接计算仪表。</p>
+         */
+        private void pendingChanged(int beforePending) {
+            int afterPending = pending.size();
+            if (beforePending == 0 && afterPending > 0) {
+                metrics.pendingWatchStarted();
+            } else if (beforePending > 0 && afterPending == 0) {
+                metrics.pendingWatchEnded();
             }
+            metrics.pendingDataSetDelta(afterPending - beforePending);
         }
 
         /**
          * 请求异步分发一次。
          *
-         * <p>每条连接最多只有一个排队或执行中的任务；如果线程池已满，任务不会被阻塞提交，
-         * 而是记录拒绝指标并保留 pending，由下一轮轮询继续形成背压重试。</p>
+         * <p>每条连接最多只有一个排队或执行中的任务；返回结果明确区分已提交、已在执行、
+         * 线程池拒绝和服务已停止，调用方据此决定是否进入背压重试队列。</p>
          */
-        void requestDispatch() {
-            if (stopped.get() || !scheduled.compareAndSet(false, true)) return;
+        private DispatchResult requestDispatch() {
+            if (stopped.get()) return DispatchResult.STOPPED;
+            if (!scheduled.compareAndSet(false, true)) return DispatchResult.ALREADY_SCHEDULED;
             ThreadPoolExecutor pool = dispatch;
             if (pool == null) {
                 scheduled.set(false);
-                return;
+                return DispatchResult.REJECTED;
             }
             try {
                 pool.execute(this::dispatchOnce);
+                return DispatchResult.SUBMITTED;
             } catch (RejectedExecutionException e) {
                 scheduled.set(false);
                 metrics.dispatchRejected();
+                return DispatchResult.REJECTED;
+            }
+        }
+
+        /** 提交异步分发；线程池已满时进入外层重试队列，由轮询线程限量重试形成背压。 */
+        private void requestOrQueue() {
+            DispatchResult result = requestDispatch();
+            if (result == DispatchResult.REJECTED) {
+                enqueueRetry(this);
             }
         }
 
@@ -646,12 +813,19 @@ public class Distribution implements ServerInterceptor {
                 } finally {
                     scheduled.set(false);
                     boolean reschedule = false;
-                    if (!deferToPoll) {
-                        synchronized (this) {
-                            reschedule = !closed && !stopped.get() && (!pending.isEmpty() || wakeAgain.get());
+                    boolean queueRetry = false;
+                    synchronized (this) {
+                        if (!closed && !stopped.get()) {
+                            queueRetry = deferToPoll;
+                            reschedule = !deferToPoll && (!pending.isEmpty() || wakeAgain.get());
                         }
                     }
-                    if (reschedule) requestDispatch();
+                    if (queueRetry) {
+                        // 下行流暂不可写或计划查询异常时统一进入重试队列，避免在分发线程内自旋重试。
+                        enqueueRetry(this);
+                    } else if (reschedule) {
+                        requestOrQueue();
+                    }
                 }
             }
         }
@@ -669,6 +843,7 @@ public class Distribution implements ServerInterceptor {
             if (!((ServerCallStreamObserver<?>) out).isReady()) return null;
             synchronized (this) {
                 if (closed || last == null || pending.isEmpty()) return Collections.emptyList();
+                int beforePending = pending.size();
                 int limit = Math.max(1, flushBatchSize);
                 List<String> batch = new ArrayList<>(Math.min(limit, pending.size()));
                 Iterator<String> iterator = pending.iterator();
@@ -676,6 +851,7 @@ public class Distribution implements ServerInterceptor {
                     batch.add(iterator.next());
                     iterator.remove();
                 }
+                pendingChanged(beforePending);
                 return batch;
             }
         }
@@ -720,10 +896,12 @@ public class Distribution implements ServerInterceptor {
         private void requeueBatchTail(List<String> batch, int fromIndex) {
             synchronized (this) {
                 if (closed) return;
+                int beforePending = pending.size();
                 for (int i = fromIndex; i < batch.size(); i++) {
                     String dataSetId = batch.get(i);
                     if (subscribed.contains(dataSetId)) pending.add(dataSetId);
                 }
+                pendingChanged(beforePending);
             }
         }
 

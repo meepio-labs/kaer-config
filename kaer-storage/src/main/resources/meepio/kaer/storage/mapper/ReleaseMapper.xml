@@ -70,6 +70,10 @@
   <select id="latestChangeId" resultType="long">
     SELECT COALESCE(MAX(id),0) FROM target_change
   </select>
+  <!-- 按保留期分批删除过期的分发变更游标，控制单次删除量，避免长事务和锁表。 -->
+  <delete id="purgeChangesBefore">
+    DELETE FROM target_change WHERE created_at &lt; TIMESTAMPADD(DAY, -#{days}, CURRENT_TIMESTAMP) LIMIT 500
+  </delete>
   <insert id="appendChange">
     INSERT INTO target_change(scope,name,revision) VALUES(#{scope},#{dataSetId},#{revision})
   </insert>

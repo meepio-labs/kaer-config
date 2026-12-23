@@ -71,6 +71,9 @@ public class PresenceService {
     }
 
     private void touchSubscription(String scope, String dataSetId, String ip, long applied) {
+        // 热路径：地址已在线、未删除且在活跃窗口内时，一次条件更新即可续期并刷新最后生效版本。
+        if (ips.touchOnline(scope, dataSetId, ip, applied, retention.activeSeconds()) > 0) return;
+        // 首次上报、离线恢复、过期后重连或删除后恢复需要完整状态转换并记录 ONLINE 事件日志。
         ips.ensure(scope,dataSetId,ip);
         int state=ips.lockState(scope,dataSetId,ip,retention.activeSeconds());
         if (state==2) expire(scope,dataSetId,ip);
