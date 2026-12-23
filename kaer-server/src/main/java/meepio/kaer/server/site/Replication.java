@@ -105,6 +105,8 @@ public class Replication {
         if (!Objects.equals(releases.proof(scope,receipt.dataSetId,receipt.revision),receipt.proof) || receipt.proof==null)
             throw new ResponseStatusException(HttpStatus.CONFLICT,"灾备修订摘要不匹配");
         releases.confirm(scope,receipt.dataSetId,receipt.revision,receipt.proof,receipt.replica);
+        // 待确认交付转为可见后目标版本会变化，追加游标通知本机所有订阅连接。
+        releases.appendChange(scope,receipt.dataSetId,receipt.revision);
     }
 
     /** 仅副本启动轮询，单轮异常后下轮继续尝试同步。 */
@@ -133,9 +135,11 @@ public class Replication {
             long current=local.getOrDefault(dataSetId,0L);
             if (current>=head.getValue()) continue;
             for (String event:get("/"+dataSetId+"?after="+current,String[].class)) {
-                ReleaseCommand cmd=json.readValue(event,ReleaseCommand.class);
+                com.fasterxml.jackson.databind.JsonNode payload=json.readTree(event);
+                ReleaseCommand cmd=json.treeToValue(payload,ReleaseCommand.class);
                 if (cmd.expectedRevision!=current) throw new IllegalStateException("revision gap");
-                releaseService.replay(replicaScope,dataSetId,cmd); current++;
+                String operator=payload.hasNonNull("operator") ? payload.get("operator").asText() : null;
+                releaseService.replay(replicaScope,dataSetId,cmd,operator); current++;
             }
         }
         String replicaId=sites.state(replicaScope).targetId;

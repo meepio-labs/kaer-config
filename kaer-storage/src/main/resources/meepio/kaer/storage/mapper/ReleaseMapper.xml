@@ -42,7 +42,7 @@
   </select>
 
   <select id="publication" resultType="map">
-    SELECT <include refid="durability"/>, scope AS SCOPE, name AS NAME, request_id AS REQUEST_ID, fingerprint AS FINGERPRINT, revision AS REVISION, version AS VERSION, action AS ACTION, reason AS REASON, created_at AS CREATED_AT FROM publication p WHERE scope=#{scope} AND name=#{dataSetId} AND request_id=#{requestId}
+    SELECT <include refid="durability"/>, scope AS SCOPE, name AS NAME, request_id AS REQUEST_ID, fingerprint AS FINGERPRINT, revision AS REVISION, version AS VERSION, action AS ACTION, reason AS REASON, operator AS OPERATOR, created_at AS CREATED_AT FROM publication p WHERE scope=#{scope} AND name=#{dataSetId} AND request_id=#{requestId}
   </select>
 
   <select id="snapshot" resultType="meepio.kaer.storage.model.SnapshotRow">
@@ -59,8 +59,19 @@
   </update>
 
   <insert id="recordPublication">
-    INSERT INTO publication(scope,name,request_id,fingerprint,revision,version,action,reason)
-    VALUES(#{scope},#{dataSetId},#{requestId},#{fingerprint},#{revision},#{version},#{action},#{reason})
+    INSERT INTO publication(scope,name,request_id,fingerprint,revision,version,action,reason,operator)
+    VALUES(#{scope},#{dataSetId},#{requestId},#{fingerprint},#{revision},#{version},#{action},#{reason},#{operator})
+  </insert>
+
+  <!-- 分发节点每轮增量读取游标之后的变更，仅返回范围和配置集。 -->
+  <select id="changesAfter" resultType="map">
+    SELECT id AS ID, scope AS SCOPE, name AS NAME FROM target_change WHERE id &gt; #{after} ORDER BY id LIMIT 500
+  </select>
+  <select id="latestChangeId" resultType="long">
+    SELECT COALESCE(MAX(id),0) FROM target_change
+  </select>
+  <insert id="appendChange">
+    INSERT INTO target_change(scope,name,revision) VALUES(#{scope},#{dataSetId},#{revision})
   </insert>
 
   <insert id="appendEvent">
@@ -95,7 +106,7 @@
     SELECT <include refid="durability"/>, scope AS SCOPE, name AS NAME, latest AS LATEST, stable AS STABLE, candidate AS CANDIDATE, revision AS REVISION, percentage AS PERCENTAGE, paused AS PAUSED FROM config_set p WHERE scope=#{scope} ORDER BY name
   </select>
 
-  <sql id="historyRows">SELECT <include refid="durability"/>, revision AS REVISION, version AS VERSION, action AS ACTION, reason AS REASON, created_at AS CREATED_AT FROM publication p WHERE scope=#{scope} AND name=#{dataSetId}</sql>
+  <sql id="historyRows">SELECT <include refid="durability"/>, revision AS REVISION, version AS VERSION, action AS ACTION, reason AS REASON, operator AS OPERATOR, created_at AS CREATED_AT FROM publication p WHERE scope=#{scope} AND name=#{dataSetId}</sql>
   <select id="countHistory" resultType="long">
     SELECT COUNT(*) FROM publication WHERE scope=#{scope} AND name=#{dataSetId} AND revision &lt;= #{revision}
   </select>

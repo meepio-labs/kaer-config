@@ -3,6 +3,7 @@ package meepio.kaer.server.release;
 import meepio.kaer.server.draft.ConfigField;
 
 /** 管理员提交的发布命令，也用作机房复制日志的载荷。 */
+@com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
 public class ReleaseCommand {
     /** action 为操作类型，requestId 用于幂等，reason 用于审计，content 为完整 Properties 文本。 */
     public String action, requestId, reason, content;

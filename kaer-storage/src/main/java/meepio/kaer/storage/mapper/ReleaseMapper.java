@@ -51,7 +51,18 @@ public interface ReleaseMapper {
             @Param("revision") long revision,
             @Param("version") long version,
             @Param("action") String action,
-            @Param("reason") String reason);
+            @Param("reason") String reason,
+            @Param("operator") String operator);
+
+    /** 追加一条分发变更游标，供各节点增量刷新已连接的订阅。 */
+    void appendChange(@Param("scope") String scope, @Param("dataSetId") String dataSetId,
+                      @Param("revision") long revision);
+
+    /** 读取游标之后最多 500 条变更，按自增 ID 升序。 */
+    List<Map<String, Object>> changesAfter(@Param("after") long after);
+
+    /** 返回当前最大变更 ID，节点启动时用它作为增量起点。 */
+    long latestChangeId();
 
     /** 追加供副本重放的原始命令，与计划更新在同一事务提交。 */
     void appendEvent(@Param("scope") String scope,

@@ -15,9 +15,15 @@ CREATE TABLE IF NOT EXISTS snapshot (
 CREATE TABLE IF NOT EXISTS publication (
  scope VARCHAR(256) NOT NULL, name VARCHAR(128) NOT NULL, request_id VARCHAR(128) NOT NULL,
  fingerprint CHAR(64) NOT NULL, revision BIGINT NOT NULL, version BIGINT NOT NULL,
- action VARCHAR(32) NOT NULL, reason VARCHAR(512) NOT NULL,
+ action VARCHAR(32) NOT NULL, reason VARCHAR(512) NOT NULL, operator VARCHAR(64) NOT NULL DEFAULT '',
  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
  PRIMARY KEY(scope,name,request_id), UNIQUE(scope,name,revision)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+-- 分发节点增量感知计划变化的游标表，每条发布命令追加一行。
+CREATE TABLE IF NOT EXISTS target_change (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY, scope VARCHAR(256) NOT NULL, name VARCHAR(128) NOT NULL,
+ revision BIGINT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+ INDEX idx_target_change_scope_name(scope,name,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 -- 每个实例的每次启动独立保存最近报告，seq 在同一 boot 内防止乱序回写。
 CREATE TABLE IF NOT EXISTS instance_report (

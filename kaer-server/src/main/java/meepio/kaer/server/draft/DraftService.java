@@ -79,6 +79,12 @@ public class DraftService {
     /** 锁定草稿，拒绝同一凭证自审，发布成功后更新草稿状态；中途异常一同回滚。 */
     @Transactional(rollbackFor = Exception.class)
     public Map<String,Object> approve(String scope, String id, String reviewer) throws Exception {
+        return approve(scope,id,reviewer,null);
+    }
+
+    /** 审批并执行草稿，operator 是批准人的审计展示名，写入最终发布记录。 */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String,Object> approve(String scope, String id, String reviewer, String operator) throws Exception {
         sites.requireWriter(scope);
         DraftRow draft = drafts.lock(scope, id);
         if (draft == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
@@ -86,7 +92,7 @@ public class DraftService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该审批单由当前身份提交，请由同一工作空间的另一位管理员批准");
         }
         for (ApprovalWorkflow workflow : workflows) workflow.verifyApproval(scope,id,reviewer);
-        Map<String,Object> result = releaseService.change(scope, draft.dataSetId, json.readValue(draft.command, ReleaseCommand.class),draft.owner);
+        Map<String,Object> result = releaseService.change(scope, draft.dataSetId, json.readValue(draft.command, ReleaseCommand.class),draft.owner,operator);
         drafts.release(scope, id, reviewer);
         return result;
     }

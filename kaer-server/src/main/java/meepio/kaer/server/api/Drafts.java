@@ -50,7 +50,8 @@ public class Drafts {
     @PostMapping("/{id}/approve")
     public org.springframework.http.ResponseEntity<Map<String,Object>> approve(@RequestHeader("Authorization") String auth,
             @RequestHeader(value="X-Kaer-Scope",required=false) String workspace, @PathVariable String id) throws Exception {
-        Map<String,Object> result=drafts.approve(scope(auth,workspace), id, Access.actor(auth));
+        String scope = scope(auth,workspace);
+        Map<String,Object> result=drafts.approve(scope, id, Access.actor(auth), access.operator(auth,scope));
         return org.springframework.http.ResponseEntity.status("PENDING".equals(result.get("DURABILITY")) ? 202 : 200).body(result);
     }
 }
