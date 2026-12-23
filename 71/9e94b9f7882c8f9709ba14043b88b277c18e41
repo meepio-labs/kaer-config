@@ -1,0 +1,30 @@
+README.md
+  h_3407f4a8b1f0e2 332
+docs/架构设计.md
+  h_3407f4a8b1f0e2 84,422-424
+kaer-server-common/src/main/java/meepio/kaer/server/instance/PresenceService.java
+  h_3407f4a8b1f0e2 62-74,81-85,87-94
+kaer-server-common/src/main/java/meepio/kaer/server/observability/KaerMetrics.java
+  h_3407f4a8b1f0e2 120-125,196-198,367-372
+kaer-server/src/test/java/meepio/kaer/server/site/ReleaseIntegrationTest.java
+  h_3407f4a8b1f0e2 207-271
+kaer-storage/src/main/java/meepio/kaer/storage/mapper/InstanceMapper.java
+  h_3407f4a8b1f0e2 34-41
+kaer-storage/src/main/java/meepio/kaer/storage/mapper/PresenceMapper.java
+  h_3407f4a8b1f0e2 14-15,18-25
+kaer-storage/src/main/resources/meepio/kaer/storage/mapper/InstanceMapper.xml
+  h_3407f4a8b1f0e2 43-57
+kaer-storage/src/main/resources/meepio/kaer/storage/mapper/PresenceMapper.xml
+  h_3407f4a8b1f0e2 13,19-20,22-29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "719e94b9f7882c8f9709ba14043b88b277c18e41",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
