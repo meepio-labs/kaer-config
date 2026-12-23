@@ -1,0 +1,58 @@
+README.md
+  h_3407f4a8b1f0e2 3,49,111-158,336
+docs/客户端接入指南.html
+  h_3407f4a8b1f0e2 1,127-159
+docs/架构设计.md
+  h_3407f4a8b1f0e2 60,105,399,428
+docs/核心能力.html
+  h_3407f4a8b1f0e2 1
+kaer-client/src/main/java/meepio/kaer/client/ClientDeployment.java
+  h_3407f4a8b1f0e2 39-56
+kaer-client/src/main/java/meepio/kaer/client/EndpointProviderFactory.java
+  h_3407f4a8b1f0e2 1-13
+kaer-client/src/main/java/meepio/kaer/client/EndpointProviderSettings.java
+  h_3407f4a8b1f0e2 1-13
+kaer-client/src/main/java/meepio/kaer/client/EndpointProviders.java
+  h_3407f4a8b1f0e2 1-90
+kaer-client/src/main/java/meepio/kaer/client/EndpointRouter.java
+  h_3407f4a8b1f0e2 61-63
+kaer-client/src/main/java/meepio/kaer/client/KaerClient.java
+  h_3407f4a8b1f0e2 535
+kaer-client/src/test/java/meepio/kaer/client/EndpointProvidersTest.java
+  h_3407f4a8b1f0e2 1-89
+kaer-console/src/main/resources/static/docs/capabilities.html
+  h_3407f4a8b1f0e2 1
+kaer-console/src/main/resources/static/docs/integration.html
+  h_3407f4a8b1f0e2 1,127-159
+kaer-discovery/pom.xml
+  h_3407f4a8b1f0e2 1-9
+kaer-discovery/src/main/java/meepio/kaer/discovery/DiscoveredEndpoint.java
+  h_3407f4a8b1f0e2 1-28
+kaer-discovery/src/main/java/meepio/kaer/discovery/DiscoveryClient.java
+  h_3407f4a8b1f0e2 1-27
+kaer-discovery/src/main/java/meepio/kaer/discovery/DiscoveryEndpointProvider.java
+  h_3407f4a8b1f0e2 1-229
+kaer-discovery/src/main/java/meepio/kaer/discovery/DiscoveryEndpointProviderFactory.java
+  h_3407f4a8b1f0e2 1-119
+kaer-discovery/src/test/java/meepio/kaer/discovery/DiscoveryEndpointProviderFactoryTest.java
+  h_3407f4a8b1f0e2 1-96
+kaer-discovery/src/test/java/meepio/kaer/discovery/DiscoveryEndpointProviderTest.java
+  h_3407f4a8b1f0e2 1-112
+kaer-spring-boot-starter/src/main/java/meepio/kaer/spring/configdata/KaerConfigLoader.java
+  h_3407f4a8b1f0e2 15-19,21-25,31-35,37
+kaer-spring/src/main/java/meepio/kaer/spring/KaerSpringBootstrap.java
+  h_3407f4a8b1f0e2 4-6,30-31,63-68,120-128,131-134,136-137
+pom.xml
+  h_3407f4a8b1f0e2 6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "03e1595037f0cc6501b1125a4362c250a758b4f0",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
