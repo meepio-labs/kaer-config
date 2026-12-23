@@ -1,0 +1,26 @@
+kaer-client/src/main/java/meepio/kaer/client/KaerClient.java
+  h_3407f4a8b1f0e2 386-391,416-438
+kaer-control/src/main/java/meepio/kaer/server/release/ReleaseService.java
+  h_3407f4a8b1f0e2 251-253,258
+kaer-distributor/src/main/java/meepio/kaer/server/distribution/Distribution.java
+  h_3407f4a8b1f0e2 863-864,873
+kaer-protocol/pom.xml
+  h_3407f4a8b1f0e2 9
+kaer-protocol/src/main/java/meepio/kaer/protocol/Targets.java
+  h_3407f4a8b1f0e2 1-41
+kaer-protocol/src/test/java/meepio/kaer/protocol/TargetsTest.java
+  h_3407f4a8b1f0e2 1-48
+kaer-server/src/test/java/meepio/kaer/server/site/ReleaseIntegrationTest.java
+  h_3407f4a8b1f0e2 933-995
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "dc4cf0559a3c0f2f08fd67e9c06b6dad3c9727ff",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
