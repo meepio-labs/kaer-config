@@ -1,0 +1,42 @@
+README.md
+  h_3407f4a8b1f0e2 332-333,366
+docs/架构设计.md
+  h_3407f4a8b1f0e2 5,84,88,423-424,430,438,443,446
+kaer-distributor/src/main/java/meepio/kaer/server/distribution/Distribution.java
+  h_3407f4a8b1f0e2 24,41-43,67-72,93-94,113-120,170-180,209-225,293,295-296,306,308,317-318,323,325-327,409-452,496,499-500,524-533,555-558,576-577,582-583,593,602-603,608-679,686,688,691,698,700,703,713-724,726,732-733,735-737,741,745,749-757,816-820,823-828,846,854,899,904
+kaer-distributor/src/main/java/meepio/kaer/server/release/TargetChangeMaintenance.java
+  h_3407f4a8b1f0e2 1-85
+kaer-distributor/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 23-37
+kaer-server-common/src/main/java/meepio/kaer/server/instance/PresenceService.java
+  h_3407f4a8b1f0e2 74-76
+kaer-server-common/src/main/java/meepio/kaer/server/observability/KaerMetrics.java
+  h_3407f4a8b1f0e2 31-32,35-38,94-107,110-115,136-139,147-148,177-183,185-187,198-199,204,216,221-222,228-256,258-263,323-345,348-353,385-389
+kaer-server-common/src/main/java/meepio/kaer/server/release/SnapshotContentCache.java
+  h_3407f4a8b1f0e2 1-225
+kaer-server-common/src/main/java/meepio/kaer/server/release/SnapshotService.java
+  h_3407f4a8b1f0e2 16-17,19-20,22,25-30,32-36,39-44
+kaer-server/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 20-34
+kaer-server/src/test/java/meepio/kaer/server/release/SnapshotContentCacheTest.java
+  h_3407f4a8b1f0e2 1-161
+kaer-storage/src/main/java/meepio/kaer/storage/mapper/PresenceMapper.java
+  h_3407f4a8b1f0e2 11-17
+kaer-storage/src/main/java/meepio/kaer/storage/mapper/ReleaseMapper.java
+  h_3407f4a8b1f0e2 68-70
+kaer-storage/src/main/resources/meepio/kaer/storage/mapper/PresenceMapper.xml
+  h_3407f4a8b1f0e2 12-18
+kaer-storage/src/main/resources/meepio/kaer/storage/mapper/ReleaseMapper.xml
+  h_3407f4a8b1f0e2 73-76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "aeeb5870ac1392fcc5248ce13ff4174e7967b28c",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
