@@ -248,11 +248,14 @@ public class ReleaseService {
         // 全量覆盖后候选晋升为稳定版本，下一次灰度从这个稳定版本开始。
         if (plan.percentage == 100 && plan.candidate != 0) { plan.stable = plan.candidate; plan.candidate = 0; }
         for (String ip : addresses) releases.addGrayIp(scope,dataSetId,plan.candidate,ip);
+        // 暂停与恢复只控制后续扩量，不改变 TargetPlan.target() 为实例计算出的有效版本。
+        // 仍推进 revision 和审计事件，但不追加 target_change，避免无内容变化的计划调整唤醒全部分发节点。
+        boolean changesTarget = !"pause".equals(cmd.action) && !"resume".equals(cmd.action);
         plan.revision++;
         releases.updatePlan(scope, dataSetId, plan);
         releases.recordPublication(scope, dataSetId, cmd.requestId, fingerprint, plan.revision, plan.latest, cmd.action, cmd.reason, auditOperator(operator));
         // 与计划更新在同一事务追加分发游标，各服务端节点据此增量通知在线订阅。
-        releases.appendChange(scope, dataSetId, plan.revision);
+        if (changesTarget) releases.appendChange(scope, dataSetId, plan.revision);
         // 副本读取此命令重新执行状态机；事件与主机房计划更新共享事务。
         // 全覆盖已晋升为全量发布。副本直接重放全量命令，不依赖当地在线实例。
         // 原请求保持不变，使主节点的幂等指纹仍然覆盖管理员提交的 IP 列表。
