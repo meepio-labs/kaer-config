@@ -1,0 +1,16 @@
+README.md
+  h_3407f4a8b1f0e2 293
+docs/架构设计.md
+  h_3407f4a8b1f0e2 5,9-10,64,67-89,125,127-133,135,137,143,148-150,194-195,205-206,212-217,219,221,223,225,307,329,389-427
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3153553601eee194d410eaf0e7d49a52165e88c5",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
