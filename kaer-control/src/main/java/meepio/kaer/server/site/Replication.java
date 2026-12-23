@@ -1,6 +1,7 @@
 package meepio.kaer.server.site;
 
 import meepio.kaer.server.auth.Access;
+import meepio.kaer.server.observability.KaerMetrics;
 import meepio.kaer.server.release.ReleaseCommand;
 import meepio.kaer.server.release.ReleaseService;
 import meepio.kaer.server.site.SiteControl;
@@ -34,6 +35,8 @@ public class Replication {
     private final ReleaseMapper releases;
     /** 从日志还原原始发布命令。 */
     private final ObjectMapper json;
+    /** 记录复制落后量、重放事件、回执发送和确认数量。 */
+    private final KaerMetrics metrics;
     /** 有连接与读取超时的上游 HTTP 客户端。 */
     private final RestTemplate http;
     /** 串行执行本机复制轮询。 */
@@ -47,10 +50,12 @@ public class Replication {
     /** 指定灾备数据库在当前工作空间的持久 UUID，由 C 的机房切换页提供。 */
     @Value("${kaer.replica.required-id:}") String requiredReplicaId;
     /** 配置跨机房请求超时并接入本地重放组件。 */
-    public Replication(Access access,ReleaseService releaseService, ReleaseMapper releases, ObjectMapper json, SiteControl sites) {
+    public Replication(Access access,ReleaseService releaseService, ReleaseMapper releases, ObjectMapper json,
+                       SiteControl sites, KaerMetrics metrics) {
         this.sites=sites;
         this.releases = releases;
         this.access=access; this.releaseService=releaseService; this.json=json;
+        this.metrics=metrics;
         SimpleClientHttpRequestFactory factory=new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(2500); factory.setReadTimeout(5000);
         http=new RestTemplate(factory);
@@ -107,6 +112,7 @@ public class Replication {
         releases.confirm(scope,receipt.dataSetId,receipt.revision,receipt.proof,receipt.replica);
         // 待确认交付转为可见后目标版本会变化，追加游标通知本机所有订阅连接。
         releases.appendChange(scope,receipt.dataSetId,receipt.revision);
+        metrics.replicationReceiptConfirmed();
     }
 
     /** 仅副本启动轮询，单轮异常后下轮继续尝试同步。 */
@@ -125,34 +131,56 @@ public class Replication {
     /** 按集追赶上游修订。命令的预期修订必须等于本地进度，否则停止本轮，防止跳过中间操作。 */
     void sync() throws Exception {
         if (!"REPLICA".equals(sites.state(replicaScope).role)) return;
-        Index remote=get("",Index.class);
-        if (!replicaScope.equals(remote.scope)) throw new IllegalStateException("upstream scope mismatch");
-        sites.observe(replicaScope,remote);
-        Map<String,Long> local=sites.heads(replicaScope);
-        for (Map.Entry<String,Long> head:remote.heads.entrySet()) {
-            String dataSetId=head.getKey(); RequestValidation.name(dataSetId);
-            // 本地最后成功提交的修订，逐条执行成功后才向前移动。
-            long current=local.getOrDefault(dataSetId,0L);
-            if (current>=head.getValue()) continue;
-            for (String event:get("/"+dataSetId+"?after="+current,String[].class)) {
-                com.fasterxml.jackson.databind.JsonNode payload=json.readTree(event);
-                ReleaseCommand cmd=json.treeToValue(payload,ReleaseCommand.class);
-                if (cmd.expectedRevision!=current) throw new IllegalStateException("revision gap");
-                String operator=payload.hasNonNull("operator") ? payload.get("operator").asText() : null;
-                releaseService.replay(replicaScope,dataSetId,cmd,operator); current++;
+        long started=System.nanoTime();
+        try {
+            Index remote=get("",Index.class);
+            if (!replicaScope.equals(remote.scope)) throw new IllegalStateException("upstream scope mismatch");
+            sites.observe(replicaScope,remote);
+            Map<String,Long> local=sites.heads(replicaScope);
+            // 记录本轮开始追赶前观测到的最大修订落后量；同步完成后该值自然收敛到零。
+            long lag=0;
+            for (Map.Entry<String,Long> head:remote.heads.entrySet()) {
+                lag=Math.max(lag,head.getValue()-local.getOrDefault(head.getKey(),0L));
             }
-        }
-        String replicaId=sites.state(replicaScope).targetId;
-        if (!replicaId.equals(remote.requiredReplicaId)) return;
-        HttpHeaders headers=new HttpHeaders();
-        headers.setBearerAuth(peerToken);
-        for (Map.Entry<String,Long> entry : remote.pending.entrySet()) {
-            Receipt receipt=new Receipt();
-            receipt.dataSetId=entry.getKey(); receipt.revision=entry.getValue(); receipt.generation=remote.generation;
-            receipt.replica=replicaId;
-            // replay 的事务已提交。即使上一轮 HTTP 回包丢失，也从本地持久记录再次生成回执。
-            receipt.proof=releases.proof(replicaScope,receipt.dataSetId,receipt.revision);
-            if (receipt.proof!=null) http.postForLocation(upstream+"/internal/replication/receipt",new HttpEntity<>(receipt,headers));
+            for (Map.Entry<String,Long> head:remote.heads.entrySet()) {
+                String dataSetId=head.getKey(); RequestValidation.name(dataSetId);
+                // 本地最后成功提交的修订，逐条执行成功后才向前移动。
+                long current=local.getOrDefault(dataSetId,0L);
+                if (current>=head.getValue()) continue;
+                for (String event:get("/"+dataSetId+"?after="+current,String[].class)) {
+                    com.fasterxml.jackson.databind.JsonNode payload=json.readTree(event);
+                    ReleaseCommand cmd=json.treeToValue(payload,ReleaseCommand.class);
+                    if (cmd.expectedRevision!=current) throw new IllegalStateException("revision gap");
+                    String operator=payload.hasNonNull("operator") ? payload.get("operator").asText() : null;
+                    releaseService.replay(replicaScope,dataSetId,cmd,operator);
+                    metrics.replicationEventReplayed();
+                    current++;
+                }
+            }
+            String replicaId=sites.state(replicaScope).targetId;
+            if (replicaId.equals(remote.requiredReplicaId)) {
+                HttpHeaders headers=new HttpHeaders();
+                headers.setBearerAuth(peerToken);
+                for (Map.Entry<String,Long> entry : remote.pending.entrySet()) {
+                    Receipt receipt=new Receipt();
+                    receipt.dataSetId=entry.getKey(); receipt.revision=entry.getValue(); receipt.generation=remote.generation;
+                    receipt.replica=replicaId;
+                    // replay 的事务已提交。即使上一轮 HTTP 回包丢失，也从本地持久记录再次生成回执。
+                    receipt.proof=releases.proof(replicaScope,receipt.dataSetId,receipt.revision);
+                    if (receipt.proof==null) continue;
+                    try {
+                        http.postForLocation(upstream+"/internal/replication/receipt",new HttpEntity<>(receipt,headers));
+                        metrics.replicationReceiptSent();
+                    } catch (RuntimeException e) {
+                        metrics.replicationReceiptFailed();
+                        throw e;
+                    }
+                }
+            }
+            metrics.replicationSyncSucceeded(lag,remote.pending.size(),System.nanoTime()-started);
+        } catch (Exception e) {
+            metrics.replicationSyncFailed(System.nanoTime()-started);
+            throw e;
         }
     }
     /** 停止复制调度器。 */

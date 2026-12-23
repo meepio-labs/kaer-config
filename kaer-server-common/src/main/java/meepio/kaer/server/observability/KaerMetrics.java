@@ -1,0 +1,305 @@
+package meepio.kaer.server.observability;
+
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.DistributionSummary;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import org.springframework.stereotype.Component;
+
+/**
+ * 服务端核心链路的指标采集入口。
+ *
+ * <p>指标按“分发连接、目标计划缓存、快照拉取、实例上报、跨机房复制”分组，
+ * 所有标签保持低基数，不把配置集、实例或客户端 IP 作为标签，避免在线规模放大指标数量。</p>
+ */
+@Component
+public class KaerMetrics {
+    /** 当前在线 Watch 连接数。 */
+    private final AtomicLong activeWatches = new AtomicLong();
+    /** 当前所有在线连接声明的订阅总数。 */
+    private final AtomicLong activeSubscriptions = new AtomicLong();
+    /** 当前存在待刷新配置集的连接数。 */
+    private final AtomicLong pendingWatches = new AtomicLong();
+    /** 当前所有连接待发送的目标配置集总数。 */
+    private final AtomicLong pendingDataSets = new AtomicLong();
+    /** 分发线程池当前排队等待刷新的连接数。 */
+    private final AtomicLong dispatchQueue = new AtomicLong();
+    /** 最近一次消费到的 target_change 自增游标。 */
+    private final AtomicLong changeCursor = new AtomicLong();
+    /** 最近一次成功轮询时间，单位为秒；长时间不更新表示调度线程异常或阻塞。 */
+    private final AtomicLong lastPollTimestamp = new AtomicLong();
+    /** 最近一次全量核对时间，单位为秒。 */
+    private final AtomicLong lastReconcileTimestamp = new AtomicLong();
+    /** 当前缓存的目标计划条目数。 */
+    private final AtomicLong planCacheEntries = new AtomicLong();
+    /** 最近一次跨机房同步观测到的最大配置集修订落后量。 */
+    private final AtomicLong replicationLag = new AtomicLong();
+    /** 最近一次跨机房同步观测到的待确认交付计划数量。 */
+    private final AtomicLong replicationPendingReceipts = new AtomicLong();
+    /** 最近一次副本成功同步时间，单位为秒。 */
+    private final AtomicLong replicationLastSyncTimestamp = new AtomicLong();
+
+    /** 新建立 Watch 连接的累计次数。 */
+    private final Counter watchesOpened;
+    /** 关闭 Watch 连接的累计次数。 */
+    private final Counter watchesClosed;
+    /** 新增配置集订阅的累计次数。 */
+    private final Counter subscriptionsAdded;
+    /** 移除配置集订阅的累计次数。 */
+    private final Counter subscriptionsRemoved;
+    /** 成功下发目标通知的累计次数。 */
+    private final Counter targetsSent;
+    /** 因下行流暂不可写而延迟发送的次数。 */
+    private final Counter targetSendsDeferred;
+    /** 目标写入下行流失败的次数。 */
+    private final Counter targetSendFailures;
+    /** 分发队列已满导致本轮唤醒被拒绝的次数。 */
+    private final Counter dispatchRejected;
+    /** 分发轮询总次数。 */
+    private final Counter pollRuns;
+    /** 分发轮询发生异常的轮次。 */
+    private final Counter pollFailures;
+    /** 增量扫描 target_change 失败的次数。 */
+    private final Counter changeScanFailures;
+    /** 从 target_change 消费的变更行数。 */
+    private final Counter changesConsumed;
+    /** 全量核对执行次数。 */
+    private final Counter reconciles;
+    /** 目标计划缓存命中次数。 */
+    private final Counter planCacheHits;
+    /** 目标计划缓存未命中并进入数据库加载的次数。 */
+    private final Counter planCacheMisses;
+    /** 目标计划成功加载的次数（含查询结果为空）。 */
+    private final Counter planCacheLoads;
+    /** 目标计划加载失败的次数。 */
+    private final Counter planCacheLoadFailures;
+    /** 被主动失效的目标计划条目数。 */
+    private final Counter planCacheInvalidations;
+    /** 客户端 GetSnapshot 拉取请求数。 */
+    private final Counter snapshotFetches;
+    /** GetSnapshot 拉取失败数。 */
+    private final Counter snapshotFetchFailures;
+    /** GetSnapshot 时发现目标计划已变化、拒绝旧目标的次数。 */
+    private final Counter snapshotTargetMismatches;
+    /** 被拒绝的实例报告数（格式错误或持久化失败）。 */
+    private final Counter reportRejected;
+    /** 进入 PresenceService 处理的实例报告总数。 */
+    private final Counter reportReceived;
+    /** 实际写入实例状态表的订阅报告数。 */
+    private final Counter reportAccepted;
+    /** 因序号不递增而跳过的历史或重复报告数。 */
+    private final Counter reportDuplicates;
+    /** 因站点代次不一致而跳过的旧代次报告数。 */
+    private final Counter reportStaleGenerations;
+    /** 副本同步轮次成功数。 */
+    private final Counter replicationSyncs;
+    /** 副本同步轮次失败数。 */
+    private final Counter replicationSyncFailures;
+    /** 副本重放的发布命令总数。 */
+    private final Counter replicationEventsReplayed;
+    /** 副本向主站发送回执的总数。 */
+    private final Counter replicationReceipts;
+    /** 副本发送回执失败的总数。 */
+    private final Counter replicationReceiptFailures;
+    /** 主站确认副本回执的总数。 */
+    private final Counter replicationReceiptsConfirmed;
+
+    /** 分发轮询耗时。 */
+    private final Timer pollTimer;
+    /** 单个配置集目标计划加载耗时。 */
+    private final Timer planLoadTimer;
+    /** GetSnapshot 处理耗时。 */
+    private final Timer snapshotFetchTimer;
+    /** 副本单轮同步耗时。 */
+    private final Timer replicationSyncTimer;
+    /** GetSnapshot 返回的配置内容字节数分布。 */
+    private final DistributionSummary snapshotBytes;
+
+    /** 注册全部指标，并绑定需要通过原子值实时读取的仪表。 */
+    public KaerMetrics(MeterRegistry registry) {
+        watchesOpened = counter(registry, "kaer.distribution.watches.opened", "累计建立的 Watch 连接数");
+        watchesClosed = counter(registry, "kaer.distribution.watches.closed", "累计关闭的 Watch 连接数");
+        subscriptionsAdded = counter(registry, "kaer.distribution.subscriptions.added", "累计新增的配置集订阅数");
+        subscriptionsRemoved = counter(registry, "kaer.distribution.subscriptions.removed", "累计移除的配置集订阅数");
+        targetsSent = counter(registry, "kaer.distribution.targets.sent", "累计成功下发的目标通知数");
+        targetSendsDeferred = counter(registry, "kaer.distribution.targets.deferred", "下行流不可写时延迟发送的次数");
+        targetSendFailures = counter(registry, "kaer.distribution.targets.failed", "目标通知写入失败的次数");
+        dispatchRejected = counter(registry, "kaer.distribution.dispatch.rejected", "分发队列满时拒绝唤醒的次数");
+        pollRuns = counter(registry, "kaer.distribution.poll.runs", "分发轮询执行次数");
+        pollFailures = counter(registry, "kaer.distribution.poll.failures", "分发轮询异常次数");
+        changeScanFailures = counter(registry, "kaer.distribution.change.scan.failures", "增量变更扫描失败次数");
+        changesConsumed = counter(registry, "kaer.distribution.changes.scanned", "累计消费的 target_change 行数");
+        reconciles = counter(registry, "kaer.distribution.reconciles", "全量核对执行次数");
+        planCacheHits = counter(registry, "kaer.distribution.plan.cache.hits", "目标计划缓存命中次数");
+        planCacheMisses = counter(registry, "kaer.distribution.plan.cache.misses", "目标计划缓存未命中次数");
+        planCacheLoads = counter(registry, "kaer.distribution.plan.cache.loads", "目标计划数据库加载次数");
+        planCacheLoadFailures = counter(registry, "kaer.distribution.plan.cache.load.failures", "目标计划数据库加载失败次数");
+        planCacheInvalidations = counter(registry, "kaer.distribution.plan.cache.invalidations", "主动失效的目标计划条目数");
+        snapshotFetches = counter(registry, "kaer.distribution.snapshot.fetches", "GetSnapshot 请求总数");
+        snapshotFetchFailures = counter(registry, "kaer.distribution.snapshot.fetch.failures", "GetSnapshot 失败总数");
+        snapshotTargetMismatches = counter(registry, "kaer.distribution.snapshot.target.mismatches", "GetSnapshot 目标不一致拒绝次数");
+        reportRejected = counter(registry, "kaer.instance.reports.rejected", "被拒绝的实例报告数");
+        reportReceived = counter(registry, "kaer.instance.reports.received", "接收的实例报告数");
+        reportAccepted = counter(registry, "kaer.instance.reports.accepted", "写入实例状态的订阅报告数");
+        reportDuplicates = counter(registry, "kaer.instance.reports.duplicates", "被序号校验跳过的重复报告数");
+        reportStaleGenerations = counter(registry, "kaer.instance.reports.stale.generations", "被站点代次校验跳过的报告数");
+        replicationSyncs = counter(registry, "kaer.replication.syncs", "副本同步成功轮次");
+        replicationSyncFailures = counter(registry, "kaer.replication.sync.failures", "副本同步失败轮次");
+        replicationEventsReplayed = counter(registry, "kaer.replication.events.replayed", "副本重放的发布命令数");
+        replicationReceipts = counter(registry, "kaer.replication.receipts.sent", "副本发送的交付回执数");
+        replicationReceiptFailures = counter(registry, "kaer.replication.receipts.failed", "副本回执发送失败数");
+        replicationReceiptsConfirmed = counter(registry, "kaer.replication.receipts.confirmed", "主站确认的交付回执数");
+
+        pollTimer = timer(registry, "kaer.distribution.poll", "分发轮询耗时");
+        planLoadTimer = timer(registry, "kaer.distribution.plan.load", "单个配置集目标计划加载耗时");
+        snapshotFetchTimer = timer(registry, "kaer.distribution.snapshot.fetch", "GetSnapshot 处理耗时");
+        replicationSyncTimer = timer(registry, "kaer.replication.sync", "副本单轮同步耗时");
+        snapshotBytes = DistributionSummary.builder("kaer.distribution.snapshot.bytes")
+                .description("GetSnapshot 返回的配置内容字节数")
+                .baseUnit("bytes")
+                .register(registry);
+
+        gauge(registry, "kaer.distribution.active.watches", "当前在线 Watch 连接数", activeWatches);
+        gauge(registry, "kaer.distribution.active.subscriptions", "当前在线订阅总数", activeSubscriptions);
+        gauge(registry, "kaer.distribution.pending.watches", "当前存在待刷新配置集的连接数", pendingWatches);
+        gauge(registry, "kaer.distribution.pending.data.sets", "当前待发送目标的配置集总数", pendingDataSets);
+        gauge(registry, "kaer.distribution.dispatch.queue", "分发队列当前待处理连接数", dispatchQueue);
+        gauge(registry, "kaer.distribution.change.cursor", "最近消费的 target_change 游标", changeCursor);
+        gauge(registry, "kaer.distribution.last.poll.timestamp.seconds", "最近一次成功轮询时间", lastPollTimestamp);
+        gauge(registry, "kaer.distribution.last.reconcile.timestamp.seconds", "最近一次全量核对时间", lastReconcileTimestamp);
+        gauge(registry, "kaer.distribution.plan.cache.entries", "目标计划缓存条目数", planCacheEntries);
+        gauge(registry, "kaer.replication.lag", "最近一次同步观测到的最大配置集修订落后量", replicationLag);
+        gauge(registry, "kaer.replication.pending.receipts", "最近一次同步观测到的待确认交付数", replicationPendingReceipts);
+        gauge(registry, "kaer.replication.last.sync.timestamp.seconds", "最近一次副本同步成功时间", replicationLastSyncTimestamp);
+    }
+
+    /** 新连接建立时累计计数。 */
+    public void watchOpened() { watchesOpened.increment(); }
+    /** 连接关闭时累计计数。 */
+    public void watchClosed() { watchesClosed.increment(); }
+    /** 订阅新增时同步累计数量。 */
+    public void subscriptionsAdded(int count) { if (count > 0) subscriptionsAdded.increment(count); }
+    /** 订阅移除时同步累计数量。 */
+    public void subscriptionsRemoved(int count) { if (count > 0) subscriptionsRemoved.increment(count); }
+
+    /** 用轮询线程扫描得到的精确状态刷新瞬时仪表。 */
+    public void updateDistributionState(long watches, long subscriptions, long pendingWatchCount,
+            long pendingDataSetCount, long queueSize, long cursor) {
+        activeWatches.set(watches);
+        activeSubscriptions.set(subscriptions);
+        pendingWatches.set(pendingWatchCount);
+        pendingDataSets.set(pendingDataSetCount);
+        dispatchQueue.set(queueSize);
+        changeCursor.set(cursor);
+    }
+
+    /** 成功发送一个目标通知。 */
+    public void targetSent() { targetsSent.increment(); }
+    /** 下行流尚未可写，本次不发送并等待下一轮。 */
+    public void targetSendDeferred() { targetSendsDeferred.increment(); }
+    /** 目标通知写入失败，连接将被关闭。 */
+    public void targetSendFailed() { targetSendFailures.increment(); }
+    /** 分发队列已满，连接留待下一轮轮询重试。 */
+    public void dispatchRejected() { dispatchRejected.increment(); }
+
+    /** 记录一轮轮询耗时与结果；成功时刷新心跳时间戳。 */
+    public void pollFinished(long nanos, boolean success) {
+        pollRuns.increment();
+        pollTimer.record(nanos, TimeUnit.NANOSECONDS);
+        if (success) lastPollTimestamp.set(System.currentTimeMillis() / 1000L);
+        else pollFailures.increment();
+    }
+
+    /** 累计本轮消费的变更行数。 */
+    public void changesConsumed(int count) { if (count > 0) changesConsumed.increment(count); }
+    /** 增量变更扫描异常计数。 */
+    public void changeScanFailed() { changeScanFailures.increment(); }
+    /** 全量核对执行计数与时间更新。 */
+    public void reconcile() {
+        reconciles.increment();
+        lastReconcileTimestamp.set(System.currentTimeMillis() / 1000L);
+    }
+
+    /** 目标计划缓存命中。 */
+    public void planCacheHit() { planCacheHits.increment(); }
+    /** 目标计划缓存未命中。 */
+    public void planCacheMiss() { planCacheMisses.increment(); }
+    /** 目标计划加载成功并记录加载耗时。 */
+    public void planCacheLoaded(long nanos) {
+        planCacheLoads.increment();
+        planLoadTimer.record(nanos, TimeUnit.NANOSECONDS);
+    }
+    /** 目标计划加载失败。 */
+    public void planCacheLoadFailed() { planCacheLoadFailures.increment(); }
+    /** 主动失效计划缓存条目。 */
+    public void planCacheInvalidated(int count) { if (count > 0) planCacheInvalidations.increment(count); }
+    /** 更新缓存条目数仪表。 */
+    public void setPlanCacheEntries(long entries) { planCacheEntries.set(entries); }
+
+    /** 请求开始拉取快照。 */
+    public void snapshotFetchStarted() { snapshotFetches.increment(); }
+    /** 快照拉取成功，记录耗时和内容大小。 */
+    public void snapshotFetchSucceeded(long bytes, long nanos) {
+        snapshotBytes.record(bytes);
+        snapshotFetchTimer.record(nanos, TimeUnit.NANOSECONDS);
+    }
+    /** 快照拉取失败，记录失败次数和耗时。 */
+    public void snapshotFetchFailed(long nanos) {
+        snapshotFetchFailures.increment();
+        snapshotFetchTimer.record(nanos, TimeUnit.NANOSECONDS);
+    }
+    /** 通知目标已过期，拒绝按旧目标拉取。 */
+    public void snapshotTargetMismatch() { snapshotTargetMismatches.increment(); }
+
+    /** 报告格式或持久化失败。 */
+    public void reportRejected() { reportRejected.increment(); }
+    /** 报告进入实例状态服务。 */
+    public void reportReceived() { reportReceived.increment(); }
+    /** 一条订阅报告成功写入状态表。 */
+    public void reportAccepted() { reportAccepted.increment(); }
+    /** 序号未前进，跳过重复或过期报告。 */
+    public void reportDuplicate() { reportDuplicates.increment(); }
+    /** 站点代次不一致，跳过旧代次报告。 */
+    public void reportStaleGeneration() { reportStaleGenerations.increment(); }
+
+    /** 副本同步成功，更新落后量、待确认数和同步时间。 */
+    public void replicationSyncSucceeded(long lag, long pending, long nanos) {
+        replicationSyncs.increment();
+        replicationSyncTimer.record(nanos, TimeUnit.NANOSECONDS);
+        replicationLag.set(Math.max(0L, lag));
+        replicationPendingReceipts.set(Math.max(0L, pending));
+        replicationLastSyncTimestamp.set(System.currentTimeMillis() / 1000L);
+    }
+    /** 副本同步失败。 */
+    public void replicationSyncFailed(long nanos) {
+        replicationSyncFailures.increment();
+        replicationSyncTimer.record(nanos, TimeUnit.NANOSECONDS);
+    }
+    /** 副本重放一条发布命令。 */
+    public void replicationEventReplayed() { replicationEventsReplayed.increment(); }
+    /** 副本发送一条交付回执。 */
+    public void replicationReceiptSent() { replicationReceipts.increment(); }
+    /** 副本发送回执失败。 */
+    public void replicationReceiptFailed() { replicationReceiptFailures.increment(); }
+    /** 主站确认一条交付回执。 */
+    public void replicationReceiptConfirmed() { replicationReceiptsConfirmed.increment(); }
+
+    /** 创建统一命名风格的计数器。 */
+    private static Counter counter(MeterRegistry registry, String name, String description) {
+        return Counter.builder(name).description(description).register(registry);
+    }
+
+    /** 创建统一命名风格的计时器。 */
+    private static Timer timer(MeterRegistry registry, String name, String description) {
+        return Timer.builder(name).description(description).register(registry);
+    }
+
+    /** 绑定原子值仪表；Spring 容器持有本对象强引用，仪表不会被垃圾回收。 */
+    private static void gauge(MeterRegistry registry, String name, String description, AtomicLong value) {
+        Gauge.builder(name, value, AtomicLong::get).description(description).register(registry);
+    }
+}

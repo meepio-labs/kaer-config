@@ -1,0 +1,13 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>meepio.kaer</groupId><artifactId>kaer-config</artifactId><version>0.1.0</version></parent>
+  <artifactId>kaer-distributor</artifactId>
+  <dependencies>
+    <dependency><groupId>meepio.kaer</groupId><artifactId>kaer-server-common</artifactId><version>${project.version}</version></dependency>
+    <dependency><groupId>meepio.kaer</groupId><artifactId>kaer-protocol</artifactId><version>${project.version}</version></dependency>
+    <dependency><groupId>meepio.kaer</groupId><artifactId>kaer-storage</artifactId><version>${project.version}</version></dependency>
+    <dependency><groupId>io.grpc</groupId><artifactId>grpc-netty-shaded</artifactId><version>${grpc.version}</version></dependency>
+    <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId></dependency>
+  </dependencies>
+  <build><plugins><plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId><configuration><classifier>exec</classifier></configuration></plugin></plugins></build>
+</project>

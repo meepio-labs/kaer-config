@@ -9,23 +9,33 @@ import meepio.kaer.storage.mapper.PresenceMapper;
 import meepio.kaer.storage.mapper.InstanceMapper;
 import java.util.*;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.scheduling.annotation.Scheduled;
 
+/**
+ * 提供控制台按配置集查询实例在线状态、上报会话、上下线日志以及删除离线实例的管理接口。
+ *
+ * <p>在线超时扫描和过期数据清理由分发面的 {@code PresenceMaintenance} 执行，
+ * 控制面只负责读取共享数据库并受理管理员删除请求，从而在控制面重启或不可用时
+ * 分发面仍能持续把超时实例更新为离线。</p>
+ */
 @RestController
 @RequestMapping("/api/data-sets/{dataSetId}/subscription-instances")
 public class ApplicationInstances {
+    /** 查询实例启动会话明细的数据访问接口。 */
     private final InstanceMapper sessions;
+    /** 解析管理员凭证并选择当前工作空间。 */
     private final Access access;
+    /** 查询与更新实例 IP 在线状态及上下线日志的数据访问接口。 */
     private final PresenceMapper ips;
+    /** 处理离线实例逻辑删除并写入删除日志。 */
     private final PresenceService presence;
+    /** 提供实例在线判定窗口的共享保留期配置。 */
     private final ReportRetention retention;
+
     public ApplicationInstances(Access access,PresenceMapper ips,PresenceService presence,ReportRetention retention,InstanceMapper sessions) {
         this.sessions=sessions; this.access=access; this.ips=ips; this.presence=presence; this.retention=retention;
     }
-    @Scheduled(fixedDelayString="${kaer.instance-scan-ms:5000}")
-    public void scan() {
-        for (Map<String,String> row:ips.expired(retention.activeSeconds())) presence.expire(row.get("SCOPE"),row.get("NAME"),row.get("IP"));
-    }
+
+    /** 删除当前已经离线的实例记录；在线实例会返回冲突，避免误删仍在服务的客户端。 */
     @PostMapping("/delete")
     @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
     public void delete(@PathVariable("dataSetId") String dataSetId, @RequestHeader("Authorization") String auth,

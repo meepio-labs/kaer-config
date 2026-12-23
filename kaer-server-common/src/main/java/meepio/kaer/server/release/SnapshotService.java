@@ -38,7 +38,8 @@ public class SnapshotService {
 
     public Wire.Target target(String scope,String dataSetId,String instance,String ip) {
         // 同一 scope、配置集与实例名始终映射到 0 至 99 的同一桶，扩量时已有灰度实例继续命中。
-        int bucket = Math.floorMod((scope + "/" + dataSetId + "/" + instance).hashCode(), 100);
+        // 与分发侧 TargetPlan 共用同一分桶实现，避免内存计算和数据库校验出现桶号分叉。
+        int bucket = TargetPlan.bucket(scope, dataSetId, instance);
         TargetRow target = releases.target(scope, dataSetId, bucket, ip);
         return target == null ? null : Wire.Target.newBuilder().setDataSetId(dataSetId)
                 .setGeneration(target.generation).setRevision(target.revision).setVersion(target.version).setSha256(target.digest).build();
