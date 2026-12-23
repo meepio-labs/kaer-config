@@ -1,0 +1,76 @@
+README.md
+  h_3407f4a8b1f0e2 22-39,47-50,351-354,362,364
+docs/架构设计.md
+  h_3407f4a8b1f0e2 5,81-82,88,92-107,174,210,422-424,430,436,438,443,446
+kaer-control/pom.xml
+  h_3407f4a8b1f0e2 1-11
+kaer-control/src/main/java/meepio/kaer/control/KaerControlApplication.java
+  h_3407f4a8b1f0e2 1-25
+kaer-control/src/main/java/meepio/kaer/server/api/ApplicationInstances.java
+  h_3407f4a8b1f0e2 13-19,23,25,27,29,31,33,37-38
+kaer-control/src/main/java/meepio/kaer/server/site/Replication.java
+  h_3407f4a8b1f0e2 4,38-39,53-54,58,115,134-143,145-183
+kaer-control/src/main/resources/application-mysql.properties
+  h_3407f4a8b1f0e2 1-4
+kaer-control/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 1-13
+kaer-distributor/pom.xml
+  h_3407f4a8b1f0e2 1-13
+kaer-distributor/src/main/java/meepio/kaer/distributor/KaerDistributorApplication.java
+  h_3407f4a8b1f0e2 1-27
+kaer-distributor/src/main/java/meepio/kaer/server/distribution/Distribution.java
+  h_3407f4a8b1f0e2 5,7-8,22-23,31-42,45,49-50,58-59,65-70,72-73,78,80-87,96-101,116-119,121,125,129-131,140-150,152-157,163,165-180,183-190,194-197,199-229,231,234-243,246-250,252-254,257-263,265-275,277-285,291-293,296-298,300-305,311-328,331,337,351,362-366,369-370,397-402,405,410-412,414,416-437,440-463,465,467,470-471,473-481,486,488-496,499-501,507,509,511-512,520,528-532,534-536,538-539,542-544,546,548,552-562,565-572,574-577,579-612,614-616,619-621,623-625,627-631,634-654,658-751,753-757,759-762
+kaer-distributor/src/main/java/meepio/kaer/server/instance/PresenceMaintenance.java
+  h_3407f4a8b1f0e2 1-54
+kaer-distributor/src/main/java/meepio/kaer/server/release/TargetPlanCache.java
+  h_3407f4a8b1f0e2 1-161
+kaer-distributor/src/main/resources/application-mysql.properties
+  h_3407f4a8b1f0e2 1-4
+kaer-distributor/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 1-28
+kaer-server-common/pom.xml
+  h_3407f4a8b1f0e2 1-12
+kaer-server-common/src/main/java/meepio/kaer/server/instance/PresenceService.java
+  h_3407f4a8b1f0e2 3,18-19,24-25,28,33,42-45,47-50,68
+kaer-server-common/src/main/java/meepio/kaer/server/instance/ReportRetention.java
+  h_3407f4a8b1f0e2 7-13,16,18,20,23,39-43
+kaer-server-common/src/main/java/meepio/kaer/server/observability/KaerMetrics.java
+  h_3407f4a8b1f0e2 1-305
+kaer-server-common/src/main/java/meepio/kaer/server/observability/MetricsApi.java
+  h_3407f4a8b1f0e2 1-62
+kaer-server-common/src/main/java/meepio/kaer/server/observability/ObservabilityConfiguration.java
+  h_3407f4a8b1f0e2 1-26
+kaer-server-common/src/main/java/meepio/kaer/server/release/SnapshotService.java
+  h_3407f4a8b1f0e2 41-42
+kaer-server-common/src/main/java/meepio/kaer/server/release/TargetPlan.java
+  h_3407f4a8b1f0e2 1-83
+kaer-server/pom.xml
+  h_3407f4a8b1f0e2 6-7
+kaer-server/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 12-23
+kaer-server/src/test/java/meepio/kaer/server/observability/MetricsApiTest.java
+  h_3407f4a8b1f0e2 1-52
+kaer-server/src/test/java/meepio/kaer/server/release/TargetPlanCacheTest.java
+  h_3407f4a8b1f0e2 1-110
+kaer-server/src/test/java/meepio/kaer/server/release/TargetPlanTest.java
+  h_3407f4a8b1f0e2 1-70
+kaer-storage/src/main/java/meepio/kaer/storage/mapper/ReleaseMapper.java
+  h_3407f4a8b1f0e2 6,80-89
+kaer-storage/src/main/java/meepio/kaer/storage/model/TargetPlanRow.java
+  h_3407f4a8b1f0e2 1-26
+kaer-storage/src/main/resources/meepio/kaer/storage/mapper/ReleaseMapper.xml
+  h_3407f4a8b1f0e2 102-134
+pom.xml
+  h_3407f4a8b1f0e2 6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a3b29aab9cb0c9995428e1cdd99189d2bc3d8b4f",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
