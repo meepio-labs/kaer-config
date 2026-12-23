@@ -11,10 +11,18 @@ public interface PresenceMapper {
     /**
      * 在线且未删除、仍在活跃窗口内的地址直接续期并更新最后生效版本。
      *
-     * <p>条件更新命中时无需再加锁查询和追加事件日志；返回 0 表示需要回退到完整状态转换流程。</p>
+     * <p>为避免同一 IP 上多个实例的高频心跳反复写同一行，只有当生效版本变化或距上次续期超过
+     * refreshSeconds 时才真正更新 seen；返回 0 表示需要进一步判断是“仍新鲜”还是需要完整状态转换。</p>
      */
     int touchOnline(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("ip") String ip,
-            @Param("applied") long applied, @Param("seconds") int seconds);
+            @Param("applied") long applied, @Param("seconds") int seconds, @Param("refreshSeconds") int refreshSeconds);
+    /**
+     * 判断地址是否仍在线、生效版本一致且处于续期节流窗口内。
+     *
+     * <p>返回 1 表示本次心跳无需重复写 subscription_ip；返回 0 或 null 表示需要执行完整状态转换。</p>
+     */
+    Integer freshOnline(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("ip") String ip,
+            @Param("applied") long applied, @Param("seconds") int seconds, @Param("refreshSeconds") int refreshSeconds);
     void touch(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("ip") String ip, @Param("applied") long applied);
     int expire(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("ip") String ip, @Param("seconds") int seconds);
     /** Only an offline address may be hidden. The conditional update serializes with heartbeats. */

@@ -117,6 +117,12 @@ public class KaerMetrics {
     private final Counter reportReceived;
     /** 实际写入实例状态表的订阅报告数。 */
     private final Counter reportAccepted;
+    /** 业务状态未变化、仅通过快路径刷新 seen 与 seq 的心跳报告数。 */
+    private final Counter reportHeartbeats;
+    /** 业务状态发生变化、回退到完整 upsert 的订阅报告数。 */
+    private final Counter reportStateChanges;
+    /** 同一 IP 在续期节流窗口内已刷新，本次心跳跳过 subscription_ip 写入的次数。 */
+    private final Counter presenceTouchesSkipped;
     /** 因序号不递增而跳过的历史或重复报告数。 */
     private final Counter reportDuplicates;
     /** 因站点代次不一致而跳过的旧代次报告数。 */
@@ -187,6 +193,9 @@ public class KaerMetrics {
         reportPersistFailures = counter(registry, "kaer.instance.reports.persist.failures", "异步持久化实例报告失败次数");
         reportReceived = counter(registry, "kaer.instance.reports.received", "接收的实例报告数");
         reportAccepted = counter(registry, "kaer.instance.reports.accepted", "写入实例状态的订阅报告数");
+        reportHeartbeats = counter(registry, "kaer.instance.reports.heartbeat", "业务状态未变化、仅刷新 seen 与 seq 的心跳报告数");
+        reportStateChanges = counter(registry, "kaer.instance.reports.state.changed", "业务状态发生变化并执行完整 upsert 的订阅报告数");
+        presenceTouchesSkipped = counter(registry, "kaer.instance.presence.touches.skipped", "续期节流窗口内跳过 subscription_ip 写入的心跳次数");
         reportDuplicates = counter(registry, "kaer.instance.reports.duplicates", "被序号校验跳过的重复报告数");
         reportStaleGenerations = counter(registry, "kaer.instance.reports.stale.generations", "被站点代次校验跳过的报告数");
         replicationSyncs = counter(registry, "kaer.replication.syncs", "副本同步成功轮次");
@@ -355,6 +364,12 @@ public class KaerMetrics {
     public void reportReceived() { reportReceived.increment(); }
     /** 一条订阅报告成功写入状态表。 */
     public void reportAccepted() { reportAccepted.increment(); }
+    /** 业务状态未变化，心跳仅刷新 seen 与 seq。 */
+    public void reportHeartbeat() { reportHeartbeats.increment(); }
+    /** 业务状态发生变化，心跳执行完整 upsert。 */
+    public void reportStateChanged() { reportStateChanges.increment(); }
+    /** 共享 IP 的在线地址仍在续期窗口内，本次心跳未重复写 subscription_ip。 */
+    public void presenceTouchSkipped() { presenceTouchesSkipped.increment(); }
     /** 序号未前进，跳过重复或过期报告。 */
     public void reportDuplicate() { reportDuplicates.increment(); }
     /** 站点代次不一致，跳过旧代次报告。 */

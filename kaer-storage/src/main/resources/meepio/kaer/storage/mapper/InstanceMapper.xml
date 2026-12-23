@@ -40,6 +40,21 @@
     DELETE FROM instance_report WHERE seen &lt; TIMESTAMPADD(DAY, -#{days}, CURRENT_TIMESTAMP) LIMIT 500
   </delete>
 
+  <!-- 心跳快路径：业务状态完全相同且序号前进时只刷新 seen 和 seq，避免 SELECT FOR UPDATE 与多列 upsert。 -->
+  <!-- 任意状态字段变化都会匹配 0 行，由 PresenceService 回退到完整 upsert，保证字段更新语义不变。 -->
+  <update id="heartbeat">
+    UPDATE instance_report SET seen=CURRENT_TIMESTAMP, seq=#{sequence}
+    WHERE scope=#{scope} AND name=#{dataSetId} AND instance=#{instance} AND boot=#{boot}
+      AND seq &lt; #{sequence}
+      AND applied=#{applied} AND revision=#{revision} AND fetched=#{fetched}
+      AND error=#{error}
+      AND ((client_ip IS NULL AND #{clientIp,jdbcType=VARCHAR} IS NULL) OR client_ip=#{clientIp,jdbcType=VARCHAR})
+      AND notified=#{notified} AND notify_error=#{notifyError}
+      AND notify_failed_version=#{notifyFailedVersion} AND load_state=#{loadState}
+      AND ((notification_pending IS NULL AND #{notificationPending,jdbcType=BOOLEAN} IS NULL)
+        OR notification_pending=#{notificationPending,jdbcType=BOOLEAN})
+  </update>
+
   <!-- 用 boot 隔离每次启动的计数器。同一会话内只有更大的 seq 能覆盖报告和 seen 时间。 -->
   <!-- seq must be assigned last: each preceding assignment compares against the stored sequence. -->
   <update id="report" databaseId="MySQL">

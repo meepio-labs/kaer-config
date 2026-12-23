@@ -43,11 +43,6 @@ public class PresenceService {
                 metrics.reportStaleGeneration();
                 continue;
             }
-            Long last=sessions.lastSequence(scope,sub.getDataSetId(),report.getInstance(),report.getBoot());
-            if (last!=null && last>=report.getSequence()) {
-                metrics.reportDuplicate();
-                continue;
-            }
             InstanceReportRow row = new InstanceReportRow();
             row.scope = scope;
             row.dataSetId = sub.getDataSetId();
@@ -64,15 +59,39 @@ public class PresenceService {
             row.notifyError = sub.getNotifyError();
             row.loadState = sub.getLoadState();
             row.notificationPending = sub.hasNotificationPending() ? sub.getNotificationPending() : null;
-            sessions.report(row);
+            // 稳态心跳的状态字段通常完全未变化：单条条件 UPDATE 即可刷新 seen 与 seq，避免行锁查询和整行 upsert。
+            // 只有状态变化、会话首次建立或序号过期时，才回退到原有完整流程完成 upsert 或重复判定。
+            if (sessions.heartbeat(row) > 0) {
+                metrics.reportHeartbeat();
+            } else {
+                Long last=sessions.lastSequence(scope,sub.getDataSetId(),report.getInstance(),report.getBoot());
+                if (last!=null && last>=report.getSequence()) {
+                    metrics.reportDuplicate();
+                    continue;
+                }
+                sessions.report(row);
+                metrics.reportStateChanged();
+            }
             metrics.reportAccepted();
             if (known) touchSubscription(scope, sub.getDataSetId(), ip, sub.getApplied());
         }
     }
 
     private void touchSubscription(String scope, String dataSetId, String ip, long applied) {
+        // 同一 IP 上可能运行多个实例，如果每次心跳都续期会争用同一 subscription_ip 行。
+        // 这里把续期窗口收敛为活跃窗口的三分之一：生效版本变化立即写入，否则每个窗口最多写一次，
+        // 既保留至少两次续期余量，也显著降低共享 IP 场景下的数据库写放大。
+        int activeSeconds = retention.activeSeconds();
+        int refreshSeconds = Math.max(1, activeSeconds / 3);
         // 热路径：地址已在线、未删除且在活跃窗口内时，一次条件更新即可续期并刷新最后生效版本。
-        if (ips.touchOnline(scope, dataSetId, ip, applied, retention.activeSeconds()) > 0) return;
+        if (ips.touchOnline(scope, dataSetId, ip, applied, activeSeconds, refreshSeconds) > 0) return;
+        // 条件更新返回 0 可能是“刚续期过无需重复写”，也可能是离线、过期或已删除。
+        // 先做一次无锁轻量查询区分两种情况，只有确实需要状态转换时才进入加锁流程与写入事件日志。
+        Integer fresh = ips.freshOnline(scope, dataSetId, ip, applied, activeSeconds, refreshSeconds);
+        if (fresh != null && fresh == 1) {
+            metrics.presenceTouchSkipped();
+            return;
+        }
         // 首次上报、离线恢复、过期后重连或删除后恢复需要完整状态转换并记录 ONLINE 事件日志。
         ips.ensure(scope,dataSetId,ip);
         int state=ips.lockState(scope,dataSetId,ip,retention.activeSeconds());

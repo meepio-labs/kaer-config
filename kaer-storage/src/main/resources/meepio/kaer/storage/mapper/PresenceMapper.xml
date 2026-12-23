@@ -10,12 +10,23 @@
     FROM subscription_ip WHERE scope=#{scope} AND name=#{dataSetId} AND ip=#{ip} FOR UPDATE
   </select>
   <!-- 在线心跳热路径：只有仍在线、未删除且未超时的地址才直接续期，避免每次心跳都加锁查状态和写事件。 -->
+  <!-- 生效版本未变化且仍在续期节流窗口内时不写行，由 freshOnline 确认后跳过，降低共享 IP 热行竞争。 -->
   <update id="touchOnline">
     UPDATE subscription_ip SET last_applied=#{applied}, seen=CURRENT_TIMESTAMP
     WHERE scope=#{scope} AND name=#{dataSetId} AND ip=#{ip}
       AND online=true AND deleted=false
       AND seen &gt;= TIMESTAMPADD(SECOND,-#{seconds},CURRENT_TIMESTAMP)
+      AND (last_applied IS NULL OR last_applied &lt;&gt; #{applied}
+        OR seen &lt;= TIMESTAMPADD(SECOND,-#{refreshSeconds},CURRENT_TIMESTAMP))
   </update>
+  <select id="freshOnline" resultType="int">
+    SELECT CASE WHEN online=true AND deleted=false
+        AND seen &gt;= TIMESTAMPADD(SECOND,-#{seconds},CURRENT_TIMESTAMP)
+        AND last_applied=#{applied}
+        AND seen &gt; TIMESTAMPADD(SECOND,-#{refreshSeconds},CURRENT_TIMESTAMP)
+      THEN 1 ELSE 0 END
+    FROM subscription_ip WHERE scope=#{scope} AND name=#{dataSetId} AND ip=#{ip}
+  </select>
   <update id="touch">UPDATE subscription_ip SET changed_at=CASE WHEN online THEN changed_at ELSE CURRENT_TIMESTAMP END,
     online=true,deleted=false,last_applied=#{applied},seen=CURRENT_TIMESTAMP WHERE scope=#{scope} AND name=#{dataSetId} AND ip=#{ip}</update>
   <update id="expire">UPDATE subscription_ip SET online=false,changed_at=CURRENT_TIMESTAMP

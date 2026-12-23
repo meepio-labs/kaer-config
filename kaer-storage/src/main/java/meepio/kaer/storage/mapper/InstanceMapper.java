@@ -31,6 +31,14 @@ public interface InstanceMapper {
 
     Long lastSequence(@Param("scope") String scope,@Param("dataSetId") String dataSetId,@Param("instance") String instance,@Param("boot") String boot);
 
+    /**
+     * 心跳快路径：仅当会话已存在、序号前进且业务状态未变化时刷新 seen 与 seq。
+     *
+     * <p>稳态心跳只需要续期和推进序号，返回 0 表示会话不存在、序号过期或状态发生变化，
+     * 由调用方回退到 {@link #report(InstanceReportRow)} 完成完整 upsert 或重复报告判定。</p>
+     */
+    int heartbeat(InstanceReportRow report);
+
     /** 同一 boot 下仅接受更大 sequence，旧包和重复包无法覆盖新报告；新 boot 单独建行。 */
     void report(InstanceReportRow report);
 }

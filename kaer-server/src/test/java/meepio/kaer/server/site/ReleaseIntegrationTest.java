@@ -204,6 +204,71 @@ public class ReleaseIntegrationTest {
         }
     }
 
+    @Test public void heartbeatFastPathAndPresenceTouchCoalescing() throws Exception {
+        SpringApplication app=new SpringApplication(KaerServer.class);
+        app.setWebApplicationType(WebApplicationType.NONE);
+        try (ConfigurableApplicationContext ctx=app.run("--kaer.release.local-only=true","--kaer.grpc.port=0","--kaer.clients="+SCOPE+"="+TOKEN,
+                "--kaer.admins="+SCOPE+"="+UUID.randomUUID(),"--spring.datasource.url=jdbc:h2:mem:"+UUID.randomUUID())) {
+            PresenceService service=ctx.getBean(PresenceService.class);
+            org.springframework.jdbc.core.JdbcTemplate db=ctx.getBean(org.springframework.jdbc.core.JdbcTemplate.class);
+            io.micrometer.prometheus.PrometheusMeterRegistry registry=
+                    ctx.getBean(io.micrometer.prometheus.PrometheusMeterRegistry.class);
+            String ip="127.0.0.1", dataSetId="heartbeat";
+            meepio.kaer.protocol.Wire.Subscription sub=meepio.kaer.protocol.Wire.Subscription.newBuilder()
+                    .setDataSetId(dataSetId).build();
+            meepio.kaer.protocol.Wire.ClientReport first=meepio.kaer.protocol.Wire.ClientReport.newBuilder()
+                    .setInstance("node").setBoot("boot").setSequence(1).addSubscriptions(sub).build();
+            double heartbeats=registry.get("kaer.instance.reports.heartbeat").counter().count();
+            double changes=registry.get("kaer.instance.reports.state.changed").counter().count();
+            double duplicates=registry.get("kaer.instance.reports.duplicates").counter().count();
+
+            // 首次报告会话行不存在，必须走完整 upsert 建行。
+            service.report(SCOPE,ip,first);
+            assertEquals(changes+1,registry.get("kaer.instance.reports.state.changed").counter().count(),0.0);
+            assertEquals(heartbeats,registry.get("kaer.instance.reports.heartbeat").counter().count(),0.0);
+
+            // 业务字段完全一致的心跳只刷新 seen 与 seq，不执行完整 upsert。
+            db.update("UPDATE instance_report SET seen=TIMESTAMPADD(MINUTE,-2,CURRENT_TIMESTAMP) WHERE name=?",dataSetId);
+            service.report(SCOPE,ip,first.toBuilder().setSequence(2).build());
+            assertEquals(heartbeats+1,registry.get("kaer.instance.reports.heartbeat").counter().count(),0.0);
+            assertEquals(changes+1,registry.get("kaer.instance.reports.state.changed").counter().count(),0.0);
+            assertEquals(Long.valueOf(2),db.queryForObject("SELECT seq FROM instance_report WHERE name=?",Long.class,dataSetId));
+            assertEquals(Integer.valueOf(1),db.queryForObject("SELECT COUNT(*) FROM instance_report WHERE name=? AND seen >= TIMESTAMPADD(SECOND,-30,CURRENT_TIMESTAMP)",Integer.class,dataSetId));
+
+            // 旧序号报告被判定为重复，不覆盖状态也不续期。
+            service.report(SCOPE,ip,first.toBuilder().setSequence(1).setSubscriptions(0,sub.toBuilder().setApplied(99)).build());
+            assertEquals(duplicates+1,registry.get("kaer.instance.reports.duplicates").counter().count(),0.0);
+            assertEquals(Long.valueOf(0),db.queryForObject("SELECT applied FROM instance_report WHERE name=?",Long.class,dataSetId));
+
+            // 状态发生变化时回退完整 upsert，字段与通知状态都正确落库。
+            service.report(SCOPE,ip,first.toBuilder().setSequence(3).setSubscriptions(0,sub.toBuilder()
+                    .setApplied(5).setFetched(6).setLoadState("LOADED").setNotificationPending(true)).build());
+            assertEquals(changes+2,registry.get("kaer.instance.reports.state.changed").counter().count(),0.0);
+            Map<String,Object> row=db.queryForMap("SELECT applied,fetched,load_state,notification_pending FROM instance_report WHERE name=?",dataSetId);
+            assertEquals(5L,((Number)row.get("APPLIED")).longValue());
+            assertEquals(6L,((Number)row.get("FETCHED")).longValue());
+            assertEquals("LOADED",row.get("LOAD_STATE"));
+            assertEquals(Boolean.TRUE,row.get("NOTIFICATION_PENDING"));
+
+            // subscription_ip 在续期节流窗口内跳过重复写入，降低同一 IP 上多实例心跳的热行竞争。
+            double skipped=registry.get("kaer.instance.presence.touches.skipped").counter().count();
+            db.update("UPDATE subscription_ip SET seen=TIMESTAMPADD(SECOND,-5,CURRENT_TIMESTAMP) WHERE name=?",dataSetId);
+            service.report(SCOPE,ip,first.toBuilder().setSequence(4).setSubscriptions(0,sub.toBuilder()
+                    .setApplied(5).setFetched(6).setLoadState("LOADED").setNotificationPending(true)).build());
+            assertEquals(skipped+1,registry.get("kaer.instance.presence.touches.skipped").counter().count(),0.0);
+            // 超过续期窗口（默认活跃窗口三分之一，即 10 秒）后下一次心跳恢复续期。
+            db.update("UPDATE subscription_ip SET seen=TIMESTAMPADD(SECOND,-15,CURRENT_TIMESTAMP) WHERE name=?",dataSetId);
+            service.report(SCOPE,ip,first.toBuilder().setSequence(5).setSubscriptions(0,sub.toBuilder()
+                    .setApplied(5).setFetched(6).setLoadState("LOADED").setNotificationPending(true)).build());
+            assertEquals(Integer.valueOf(1),db.queryForObject("SELECT COUNT(*) FROM subscription_ip WHERE name=? AND seen >= TIMESTAMPADD(SECOND,-5,CURRENT_TIMESTAMP)",Integer.class,dataSetId));
+            // 生效版本变化不受节流限制，立即更新 last_applied 与实例安装版本。
+            service.report(SCOPE,ip,first.toBuilder().setSequence(6).setSubscriptions(0,sub.toBuilder()
+                    .setApplied(7).setFetched(7).setLoadState("LOADED").setNotificationPending(true)).build());
+            assertEquals(Long.valueOf(7),db.queryForObject("SELECT last_applied FROM subscription_ip WHERE name=?",Long.class,dataSetId));
+            assertEquals(Long.valueOf(7),db.queryForObject("SELECT applied FROM instance_report WHERE name=?",Long.class,dataSetId));
+        }
+    }
+
     @Test public void approvalPublishesOnlySelectedFieldSnapshots() throws Exception {
         SpringApplication app=new SpringApplication(KaerServer.class);
         app.setWebApplicationType(WebApplicationType.NONE);
