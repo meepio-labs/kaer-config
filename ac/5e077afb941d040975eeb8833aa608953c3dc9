@@ -1,0 +1,90 @@
+README.md
+  h_3407f4a8b1f0e2 291-292
+docs/架构设计.md
+  h_3407f4a8b1f0e2 131-133
+kaer-server/src/main/java/meepio/kaer/server/api/ApplicationInstances.java
+  h_3407f4a8b1f0e2 1,3-9,27,70,100
+kaer-server/src/main/java/meepio/kaer/server/api/ConsoleApi.java
+  h_3407f4a8b1f0e2 1-12,15-16,55,148,156,158
+kaer-server/src/main/java/meepio/kaer/server/api/Drafts.java
+  h_3407f4a8b1f0e2 1-5
+kaer-server/src/main/java/meepio/kaer/server/auth/Access.java
+  h_3407f4a8b1f0e2 1,16,44,46,54,65
+kaer-server/src/main/java/meepio/kaer/server/distribution/Distribution.java
+  h_3407f4a8b1f0e2 1-6,13,79
+kaer-server/src/main/java/meepio/kaer/server/draft/ConfigField.java
+  h_3407f4a8b1f0e2 1-4,7,62,108
+kaer-server/src/main/java/meepio/kaer/server/draft/DraftService.java
+  h_3407f4a8b1f0e2 1-9,12-13,26,36,53
+kaer-server/src/main/java/meepio/kaer/server/draft/FieldEdits.java
+  h_3407f4a8b1f0e2 1-9
+kaer-server/src/main/java/meepio/kaer/server/instance/PresenceService.java
+  h_3407f4a8b1f0e2 1-5,8-10,17,21,32,62,79
+kaer-server/src/main/java/meepio/kaer/server/instance/ReportRetention.java
+  h_3407f4a8b1f0e2 1,3,25-29
+kaer-server/src/main/java/meepio/kaer/server/release/ReleaseCommand.java
+  h_3407f4a8b1f0e2 1-3
+kaer-server/src/main/java/meepio/kaer/server/release/ReleaseService.java
+  h_3407f4a8b1f0e2 1-12,17,94,97
+kaer-server/src/main/java/meepio/kaer/server/release/SnapshotService.java
+  h_3407f4a8b1f0e2 1,4-6,23,28,35,39
+kaer-server/src/main/java/meepio/kaer/server/site/Replication.java
+  h_3407f4a8b1f0e2 1-7,11
+kaer-server/src/main/java/meepio/kaer/server/site/SiteApi.java
+  h_3407f4a8b1f0e2 1-4
+kaer-server/src/main/java/meepio/kaer/server/site/SiteControl.java
+  h_3407f4a8b1f0e2 1-6
+kaer-server/src/main/java/meepio/kaer/server/support/RequestValidation.java
+  h_3407f4a8b1f0e2 1,7,10,14
+kaer-server/src/test/java/meepio/kaer/server/WorkspaceAccessTest.java
+  h_3407f4a8b1f0e2 3-4
+kaer-server/src/test/java/meepio/kaer/server/site/ReleaseIntegrationTest.java
+  h_3407f4a8b1f0e2 1-17,36,38,102,141,152,213,230,284,313,315,699,789,795,797,872,883,886-887
+kaer-storage/src/main/java/meepio/kaer/storage/StorageConfiguration.java
+  h_3407f4a8b1f0e2 3-4
+kaer-storage/src/main/java/meepio/kaer/storage/mapper/DraftMapper.java
+  h_3407f4a8b1f0e2 1-3
+kaer-storage/src/main/java/meepio/kaer/storage/mapper/InstanceMapper.java
+  h_3407f4a8b1f0e2 1-3
+kaer-storage/src/main/java/meepio/kaer/storage/mapper/PresenceMapper.java
+  h_3407f4a8b1f0e2 1
+kaer-storage/src/main/java/meepio/kaer/storage/mapper/ReleaseMapper.java
+  h_3407f4a8b1f0e2 1-6
+kaer-storage/src/main/java/meepio/kaer/storage/mapper/SiteRoleMapper.java
+  h_3407f4a8b1f0e2 1-3
+kaer-storage/src/main/java/meepio/kaer/storage/model/DraftRow.java
+  h_3407f4a8b1f0e2 1
+kaer-storage/src/main/java/meepio/kaer/storage/model/FieldEditRow.java
+  h_3407f4a8b1f0e2 1
+kaer-storage/src/main/java/meepio/kaer/storage/model/InstanceReportRow.java
+  h_3407f4a8b1f0e2 1
+kaer-storage/src/main/java/meepio/kaer/storage/model/ReleasePlan.java
+  h_3407f4a8b1f0e2 1
+kaer-storage/src/main/java/meepio/kaer/storage/model/SiteRole.java
+  h_3407f4a8b1f0e2 1
+kaer-storage/src/main/java/meepio/kaer/storage/model/SnapshotRow.java
+  h_3407f4a8b1f0e2 1
+kaer-storage/src/main/java/meepio/kaer/storage/model/TargetRow.java
+  h_3407f4a8b1f0e2 1
+kaer-storage/src/main/resources/meepio/kaer/storage/mapper/DraftMapper.xml
+  h_3407f4a8b1f0e2 3,8,17
+kaer-storage/src/main/resources/meepio/kaer/storage/mapper/InstanceMapper.xml
+  h_3407f4a8b1f0e2 3
+kaer-storage/src/main/resources/meepio/kaer/storage/mapper/PresenceMapper.xml
+  h_3407f4a8b1f0e2 3
+kaer-storage/src/main/resources/meepio/kaer/storage/mapper/ReleaseMapper.xml
+  h_3407f4a8b1f0e2 3,40,48,76,108
+kaer-storage/src/main/resources/meepio/kaer/storage/mapper/SiteRoleMapper.xml
+  h_3407f4a8b1f0e2 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ac5e077afb941d040975eeb8833aa608953c3dc9",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
