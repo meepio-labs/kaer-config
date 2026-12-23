@@ -1,6 +1,6 @@
 # Kaer Config · 卡尔配置中心
 
-Java 配置发布与订阅服务。SDK 通过显式 IP 或域名直连，使用 gRPC 双向订阅流接收目标版本，一元 RPC 拉取快照。一个进程可订阅多份配置。
+Java 配置发布与订阅服务。SDK 默认通过显式 IP 或域名直连，使用 gRPC 双向订阅流接收目标版本，一元 RPC 拉取快照。一个进程可订阅多份配置。可选加载独立的注册中心发现插件，为后续接入注册中心预留扩展。
 
 ## 构建和运行
 
@@ -17,11 +17,11 @@ java -jar kaer-server/target/kaer-server-0.1.0.jar
 
 独立 Vue 控制台入口为 `http://127.0.0.1:5173/`，Server 管理 API 为 `http://127.0.0.1:8080/api/data-sets`，gRPC 为 `127.0.0.1:9080`，默认 H2 数据库位于启动目录的 `data/`。在管理页面输入当前 shell 中 KAER_ADMIN_SECRET 的值，新建配置集 `order`，添加 STRING 字段 `timeout`，值填 `3s`，计划修订填 0，首次全量发布。每个字段可选择 STRING、JSON、XML 或 YAML。值按文本存储，控制台在编辑和提交时校验格式，服务端在提交草稿及发布时复核。既有 Properties 请求仍可使用 content，字段编辑接口使用 fields，二者互斥。旧快照的字段默认显示为 STRING。
 
-管理令牌可授权一个或多个 `租户/应用/环境`，同一范围可配置多枚独立管理令牌，条目以逗号分隔。发布命令支持基线修订检查、幂等、稳定分桶灰度、扩量、暂停、恢复和历史回滚。开启 `kaer.approval-required=true` 后，通过页面提交审批，另一枚同范围管理令牌查看内容并批准执行。此模式以凭据区分审批者；个人身份与企业目录集成见设计文档。
+管理令牌可授权一个或多个 `租户/应用/环境`，同一范围可配置多枚独立管理令牌，条目以逗号分隔。需要把控制台操作人写入发布记录时，可使用 `租户/应用/环境/操作人=令牌` 形式；同一范围多枚令牌分别配置展示名后，系统会按当前请求的工作空间选择对应操作人。发布命令支持基线修订检查、幂等、稳定分桶灰度、扩量、暂停、恢复和历史回滚。开启 `kaer.approval-required=true` 后，通过页面提交审批，另一枚同范围管理令牌查看内容并批准执行。此模式以凭据区分审批者；个人身份与企业目录集成见设计文档。
 
 ## 本机 MySQL 调试入口
 
-本机 IDEA Server 运行配置关闭了自动建表。已有 MySQL 库升级到按配置项勾选发布时，请先在目标库执行 `kaer-storage/src/main/resources/migrations/mysql-add-field-edit.sql`。缺少 `field_edit` 表会导致工作台加载配置列表时返回 HTTP 500。
+本机 IDEA Server 运行配置关闭了自动建表。已有 MySQL 库升级到当前版本时，请先在目标库依次执行 `kaer-storage/src/main/resources/migrations/mysql-add-field-edit.sql`、`mysql-add-publication-operator.sql` 和 `mysql-add-target-change.sql`。缺少 `field_edit` 表会导致工作台加载配置列表时返回 HTTP 500；缺少 `publication.operator` 或 `target_change` 表会导致发布与增量分发失败。也可以在首次启动时设置 `kaer.storage.migrate=true`，由 `SchemaMigrationRunner` 按 `migrations/V*_{mysql|h2}.sql` 的版本顺序执行尚未应用的脚本；默认关闭，避免生产环境未经确认自动改表。
 
 
 每个终端先进入工程根目录。以下命令使用已创建的本机调试凭据文件。Java 启动可使用 JDK 8。
@@ -46,7 +46,7 @@ export KAER_INSTANCE=order-java-01
 export KAER_TLS=false
 ```
 
-部署需提供 endpoints、instance 和 token。先读取 JVM 系统属性（如 -Dkaer.endpoints），再读取对应的 KAER_* 环境变量（连字符转下划线）。令牌优先级为 -Dkaer.token、KAER_TOKEN、KAER_CLIENT_SECRET。可选属性与 Spring 同名：kaer.tls 默认 true，kaer.cache-dir 默认 .kaer-cache，kaer.startup-timeout-ms 默认 5000，kaer.cache-max-age-ms 默认 0，kaer.load-balancer 默认 random，kaer.local-zone 默认空。
+部署需提供 instance 和 token，并选择一种端点来源：默认直连需要 endpoints；启用注册中心发现插件时使用 kaer.discovery.provider 等配置，kaer.endpoints 可作为静态降级地址。先读取 JVM 系统属性（如 -Dkaer.endpoints），再读取对应的 KAER_* 环境变量（连字符转下划线）。令牌优先级为 -Dkaer.token、KAER_TOKEN、KAER_CLIENT_SECRET。可选属性与 Spring 同名：kaer.tls 默认 true，kaer.cache-dir 默认 .kaer-cache，kaer.startup-timeout-ms 默认 5000，kaer.cache-max-age-ms 默认 0，kaer.load-balancer 默认 random，kaer.local-zone 默认空。
 
 ```java
 try (KaerBootstrap bootstrap = KaerBootstrap.start("order", "limits")) {
@@ -107,6 +107,54 @@ kaer.load-balancer=round-robin
 普通 Java 使用 `new DirectEndpoints(endpoints, "bj")`。未设置本机房时所有地址同级；未标注机房的地址和异地地址均可备用。每轮先从可尝试的本机房端点中选点，再尝试备用端点。传输不可用或 RPC 超时时，该客户端对相应地址按 2、4、8、16、30 秒冷却，全体冷却时等待最早到期时间。成功拉到匹配目标的快照后清除该地址的失败计数。异地连接健康时继续复用；本机房恢复后，在后续重连时优先选择。
 
 普通 Java 可使用 `KaerClient` 的第六个构造参数传入 `EndpointLoadBalancers.named("round-robin")` 或自定义 `EndpointLoadBalancer`。单地址配置始终连接该地址。健康连接持续复用，新增节点会在后续建连时承接客户端。
+
+## 注册中心发现插件（可选）
+
+引入 `meepio.kaer:kaer-discovery:0.1.0`。插件通过现有的 `EndpointProvider` 扩展点接入，普通 Java、Spring 和 Spring Boot Starter 使用同一组部署配置，无需修改业务代码：
+
+```properties
+kaer.discovery.provider=meepio.kaer.discovery.DiscoveryEndpointProviderFactory
+kaer.discovery.client=com.example.registry.KaerRegistryDiscoveryClient
+kaer.discovery.service=kaer-server
+kaer.discovery.refresh-ms=30000
+kaer.discovery.init-timeout-ms=3000
+kaer.local-zone=bj
+kaer.endpoints=bj@server-a:9080,bj@server-b:9080
+```
+
+| 配置项 | 说明 |
+| --- | --- |
+| `kaer.discovery.provider` | 端点发现插件工厂类名；不配置时沿用原有直连行为。 |
+| `kaer.discovery.client` | 必填。注册中心适配客户端实现类的全限定名，要求实现 `meepio.kaer.discovery.DiscoveryClient` 并提供 public 无参构造器。 |
+| `kaer.discovery.service` | 查询的 Kaer 服务端服务名，默认 `kaer-server`。 |
+| `kaer.discovery.refresh-ms` | 后台刷新间隔，默认 30000 毫秒，最小 1000。 |
+| `kaer.discovery.init-timeout-ms` | 启动时等待首次刷新完成的毫秒数，默认 3000；超时后继续后台刷新。 |
+| `kaer.endpoints` | 可选。仅在首次发现成功前使用的静态直连降级地址；首次发现成功后刷新失败会保留上一次成功快照。 |
+| `kaer.local-zone` | 可选。当前实例所在机房，用于优先选择同机房节点。 |
+
+完整接入步骤、三种启动方式配置示例和排障见 [客户端接入指南](docs/客户端接入指南.html) 的「注册中心发现插件」章节。
+
+运行时由独立的守护线程定期刷新节点，`endpoints()` 只读取内存中的不可变快照，不会在客户端建连循环中执行网络请求。注册中心异常或返回空结果时保留最近一次成功快照；首次成功前使用 `kaer.endpoints` 降级。客户端关闭时会停止刷新线程并调用 `DiscoveryClient.close()`。
+
+当前仓库不内置具体注册中心客户端。后续自研注册中心或其他注册中心接入时，只需实现 `DiscoveryClient` 并交给插件加载：
+
+```java
+public final class KaerRegistryDiscoveryClient implements DiscoveryClient {
+    public KaerRegistryDiscoveryClient() {
+        // 从部署参数初始化注册中心客户端。
+    }
+
+    @Override
+    public List<DiscoveredEndpoint> lookup(String serviceName) throws Exception {
+        // 调用注册中心查询实例，转换为地址与机房标签。
+    }
+
+    @Override
+    public void close() {
+        // 释放注册中心客户端资源。
+    }
+}
+```
 
 ## 普通 Spring 应用接入
 
@@ -260,9 +308,9 @@ public class OrderConfigListener {
 
 业务监听方法可无参，也可以接收一个 KaerConfigChangedEvent。事件包含该集全部实际变化的 key 及其旧值、新值和类型。新增时旧值为 null，删除时新值为 null，空字符串是有效值。多个 key 取交集，有任意命中时每次快照变更调用一次。省略 keys 表示监听整个集。首次加载只执行值注入，监听方法从运行期变更开始接收通知。监听注解位于 `meepio.kaer.core.annotation`，事件位于 `meepio.kaer.core.listener`。Spring 自动发现 Bean 上的方法。纯 Java 在启动前调用 `client.subscribe("order").bind(new OrderConfigListener())`，业务类可以去掉 `@Component`。两种方式都由 Kaer 完成监听注册、按键过滤和通知，支持多个业务方法同时关注同一个键。原先从 kaer-spring 导入监听注解的应用需改用 `meepio.kaer.core.annotation.KaerListener` 并重新编译。
 
-服务端每秒核对订阅目标，通过 gRPC 通知 Java SDK。SDK 拉取并校验快照，替换当前配置后通知 Starter。Starter 更新已有 Bean 的匹配绑定，随后通知 Kaer 监听方法并发布兼容用的 Spring 事件。转换失败会记录字段名并保留该绑定旧值。实例 ACK 表示 SDK 已安装快照。多个字段与业务资源需要整体校验和一次切换时，使用核心 SDK 的 subscribe 回调。
+服务端按 `target_change` 自增游标每秒增量扫描发布与站点变更，通过 `scope/dataSetId` 订阅索引只刷新受影响的连接，并每 30 秒全量核对一次作为兜底，通过 gRPC 通知 Java SDK。SDK 拉取并校验快照，替换当前配置后通知 Starter。Starter 更新已有 Bean 的匹配绑定，随后通知 Kaer 监听方法并发布兼容用的 Spring 事件。转换失败会记录字段名并保留该绑定旧值。实例 ACK 表示 SDK 已安装快照。多个字段与业务资源需要整体校验和一次切换时，使用核心 SDK 的 subscribe 回调。
 
-首次明确的网络故障可使用有效磁盘快照启动；权限拒绝不触发降级。正常使用 TLS 时设置服务端 kaer.grpc.cert 和 kaer.grpc.key，客户端保持默认 TLS 并信任签发 CA。管理 HTTP 及机房复制链路的 HTTPS 可通过平台网关或 Spring Boot 的 server.ssl 配置启用。
+首次明确的网络故障可使用有效磁盘快照启动；权限拒绝不触发降级。正常使用 TLS 时设置服务端 kaer.grpc.cert 和 kaer.grpc.key，客户端保持默认 TLS 并信任签发 CA。生产环境建议同时设置 `kaer.grpc.require-tls=true`，缺少证书或私钥时服务端将直接拒绝启动，避免静默退化为明文。管理 HTTP 及机房复制链路的 HTTPS 可通过平台网关或 Spring Boot 的 server.ssl 配置启用。管理 API 的异常响应已统一为受控错误结构，并关闭了 `server.error.include-message` 与 `server.error.include-stacktrace`，不会向调用方透出框架内部异常和堆栈。
 
 ## 跨节点运行
 
@@ -285,12 +333,13 @@ kaer.replica.token=${KAER_PEER_TOKEN}
 | kaer-storage | H2 表结构、发布与审批 Mapper、实例 ACK 和机房复制 SQL（MyBatis） |
 | kaer-core | 共享值注解、字段与 setter 的绑定逻辑及解码器接口，仅依赖 JDK |
 | kaer-client | EndpointProvider、直连实现、热更新、ACK、本地快照与恢复、普通对象注解绑定 |
+| kaer-discovery | 可选注册中心发现插件：后台刷新节点、内存快照、机房优先与静态直连降级 |
 | kaer-spring | Spring Bean 处理器、普通 @Value 刷新、属性源与 Spring 事件 |
 | kaer-spring-boot-starter | Config Data 导入、Boot 属性源排序和自动装配 |
 
 服务端代码按 `api`、`auth`、`distribution`、`draft`、`instance`、`release`、`site`、`support` 分包，存储层按 `mapper` 与 `model` 分包。`kaer-client` 暂保持单一包，`ChangeDispatcher`、`ObjectBindings`、`SnapshotCache` 等内部状态机依赖包私有可见性，拆包会把这些实现暴露为 public API。控制台当前只有 4 个类，协议模块是生成源码，均暂不增加层级。
 
-[正式架构设计](docs/架构设计.md)（v1.1，2026-12-23）补充了当前通知链路与协议、每秒扫描协作、百分比/IP 灰度实现、可靠性机制和上线前已知边界。本实现已覆盖发布、订阅、灰度、审批、回滚和只读副本的核心链路。企业 OIDC 登录与目录同步、完整租户/成员/RBAC 工作台、机房 ACK 汇总、自动故障切主、生产容量与灾备验收仍在设计范围内。协议当前支持整集发布及字段删除；已支持人工接管发布代次，配置集撤销墓碑待实现。
+[正式架构设计](docs/架构设计.md)（v1.1，2026-12-23）补充了当前通知链路与协议、`target_change` 增量游标与订阅索引协作、百分比/IP 灰度实现、可靠性机制和上线前已知边界。本实现已覆盖发布、订阅、灰度、审批、回滚和只读副本的核心链路。企业 OIDC 登录与目录同步、完整租户/成员/RBAC 工作台、机房 ACK 汇总、自动故障切主、生产容量与灾备验收仍在设计范围内。协议当前支持整集发布及字段删除；已支持人工接管发布代次，配置集撤销墓碑待实现。
 ### 控制台变更对比与实例 IP
 
 编辑字段时会按 key、格式和文本对比加载时的快照。发布记录可任选两个内容版本逐项比较。编辑期间控制台每 15 秒检查一次当前配置集修订，发现新发布时保留当前输入并提供远端差异入口。实例回报的客户端 IP 来自 gRPC 连接对端；穿过四层代理时可能显示代理地址。老报告在该客户端再次上报后补齐。升级已有 MySQL 库时先执行 kaer-storage/src/main/resources/migrations/mysql-add-instance-ip.sql 一次，再启动新版 Server。

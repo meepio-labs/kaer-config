@@ -112,7 +112,7 @@ public class ConsoleApi {
             @RequestHeader(value="X-Kaer-Scope",required=false) String workspace,@PathVariable String dataSetId,
             @RequestBody ReleaseCommand command) throws Exception { String authorizedScope=access.adminScope(token,workspace);
         if (approvalRequired) throw new ResponseStatusException(HttpStatus.CONFLICT,"submit for independent approval");
-        Map<String,Object> result=releaseService.change(authorizedScope,dataSetId,command,Access.actor(token));
+        Map<String,Object> result=releaseService.change(authorizedScope,dataSetId,command,Access.actor(token),access.operator(token,authorizedScope));
         return org.springframework.http.ResponseEntity.status("PENDING".equals(result.get("DURABILITY")) ? 202 : 200).body(result); }
     /** 查询该集按计划修订倒序排列的发布记录。 */
     @GetMapping("/{dataSetId}/history")

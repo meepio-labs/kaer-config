@@ -75,20 +75,35 @@ public class ReleaseService {
     /** 在 scope 与配置集维度串行执行一条命令。expectedRevision 校验计划基础，requestId 与指纹识别重试；成功返回原始或新建的发布记录。 */
     @Transactional(rollbackFor = Exception.class)
     public Map<String,Object> change(String scope, String dataSetId, ReleaseCommand cmd) throws Exception {
-        return change(scope,dataSetId,cmd,null);
+        return change(scope,dataSetId,cmd,null,null);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String,Object> change(String scope,String dataSetId,ReleaseCommand cmd,String owner) throws Exception {
+        return change(scope,dataSetId,cmd,owner,null);
+    }
+
+    /**
+     * 执行管理端发布命令。owner 用于字段编辑归属校验，operator 是写入发布记录的审计展示名。
+     * 两者分开传递，避免把可变的展示名当成权限身份。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String,Object> change(String scope,String dataSetId,ReleaseCommand cmd,String owner,String operator) throws Exception {
         sites.requireWriter(scope);
-        return apply(scope,dataSetId,cmd,true,owner);
+        return apply(scope,dataSetId,cmd,true,owner,operator);
     }
 
     /** 重放主机房已接纳的命令，使用原灰度目标，避免依赖副本机房的会话。 */
     @Transactional(rollbackFor = Exception.class)
     public Map<String,Object> replay(String scope, String dataSetId, ReleaseCommand cmd) throws Exception {
+        return replay(scope,dataSetId,cmd,null);
+    }
+
+    /** 重放并保留主机房事件中的操作者展示名，保证跨机房审计一致。 */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String,Object> replay(String scope, String dataSetId, ReleaseCommand cmd, String operator) throws Exception {
         sites.requireReplay(scope);
-        return apply(scope,dataSetId,cmd,false,null);
+        return apply(scope,dataSetId,cmd,false,null,operator);
     }
 
     public Set<String> requireOnlineIps(String scope, String dataSetId, List<String> addresses) {
@@ -125,7 +140,14 @@ public class ReleaseService {
         return ConfigField.encode(merged,json);
     }
 
-    private Map<String,Object> apply(String scope,String dataSetId,ReleaseCommand cmd,boolean checkOnline,String owner) throws Exception {
+    /** 规范化审计展示名，超长截断，空值保持空字符串以兼容旧事件。 */
+    private static String auditOperator(String operator) {
+        if (operator == null) return "";
+        String trimmed = operator.trim();
+        return trimmed.length() > 64 ? trimmed.substring(0, 64) : trimmed;
+    }
+
+    private Map<String,Object> apply(String scope,String dataSetId,ReleaseCommand cmd,boolean checkOnline,String owner,String operator) throws Exception {
         RequestValidation.name(dataSetId);
         RequestValidation.name(cmd.requestId);
         check(cmd.reason != null && !cmd.reason.trim().isEmpty() && cmd.reason.length() <= 512, "reason required");
@@ -228,12 +250,16 @@ public class ReleaseService {
         for (String ip : addresses) releases.addGrayIp(scope,dataSetId,plan.candidate,ip);
         plan.revision++;
         releases.updatePlan(scope, dataSetId, plan);
-        releases.recordPublication(scope, dataSetId, cmd.requestId, fingerprint, plan.revision, plan.latest, cmd.action, cmd.reason);
+        releases.recordPublication(scope, dataSetId, cmd.requestId, fingerprint, plan.revision, plan.latest, cmd.action, cmd.reason, auditOperator(operator));
+        // 与计划更新在同一事务追加分发游标，各服务端节点据此增量通知在线订阅。
+        releases.appendChange(scope, dataSetId, plan.revision);
         // 副本读取此命令重新执行状态机；事件与主机房计划更新共享事务。
         // 全覆盖已晋升为全量发布。副本直接重放全量命令，不依赖当地在线实例。
         // 原请求保持不变，使主节点的幂等指纹仍然覆盖管理员提交的 IP 列表。
         com.fasterxml.jackson.databind.node.ObjectNode event = json.valueToTree(cmd);
         if (promoteByIp) event.remove("grayIps");
+        // 操作者随复制事件传递，旧版本事件没有该字段时保持为空。
+        if (!auditOperator(operator).isEmpty()) event.put("operator", auditOperator(operator));
         String payload = json.writeValueAsString(event);
         releases.appendEvent(scope, dataSetId, plan.revision, payload);
         // 重读规范化事件，使自动全量晋升和 C 重放具有相同命令表示。

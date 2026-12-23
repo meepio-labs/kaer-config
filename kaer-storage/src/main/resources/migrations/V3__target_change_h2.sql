@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS target_change (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY, scope VARCHAR(256) NOT NULL, name VARCHAR(128) NOT NULL,
+ revision BIGINT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_target_change_scope_name ON target_change(scope,name,id);

@@ -22,6 +22,7 @@ public class SiteApi {
     @PostMapping("/{action:fence|promote}") public SiteControl.View transition(@RequestHeader("Authorization") String auth,
             @RequestHeader(value="X-Kaer-Scope",required=false) String scope,@PathVariable String action,
             @RequestBody SiteControl.Decision decision) throws IOException {
-        return control.transition(access.adminScope(auth,scope),action,Access.actor(auth),decision);
+        String authorizedScope = access.adminScope(auth,scope);
+        return control.transition(authorizedScope,action,access.operator(auth,authorizedScope),decision);
     }
 }

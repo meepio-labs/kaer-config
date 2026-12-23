@@ -153,6 +153,8 @@ public class SiteControl {
         }
         row.actor=actor; row.reference=decision.reference; row.changedAt=System.currentTimeMillis();
         roles.transition(row);
+        // 站点角色或代次变化会改变发给客户端的目标 generation，通知本机所有在线连接重新计算。
+        releases.appendChange(scope,"*",row.generation);
         Map<String,Object> event=new LinkedHashMap<>();
         event.put("before",current); event.put("after",row.role); event.put("generation",row.generation);
         event.put("reference",row.reference); event.put("actor",actor); event.put("at",row.changedAt);

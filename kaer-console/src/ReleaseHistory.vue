@@ -5,7 +5,7 @@ const props = defineProps({dataSetId: String, revision: Number, request: Functio
 const rows = ref([]), page = ref(1), pages = ref(1), total = ref(0), targetPage = ref(1)
 const pageSizes = [5,10,20,40,50,100], pageSize = ref(10)
 const loading = ref(false), error = ref('')
-const historyColumns = [['REVISION','修订'],['VERSION','版本'],['ACTION','操作'],['DURABILITY','持久化状态'],['REASON','原因'],['CREATED_AT','时间']]
+const historyColumns = [['REVISION','修订'],['VERSION','版本'],['ACTION','操作'],['DURABILITY','持久化状态'],['OPERATOR','操作人'],['REASON','原因'],['CREATED_AT','时间']]
 const durability = {PENDING:'待异地确认',CONFIRMED:'灾备已确认',LOCAL:'仅本地',REPLICATED:'副本已落库',LEGACY:'历史记录'}
 let generation = 0
 
