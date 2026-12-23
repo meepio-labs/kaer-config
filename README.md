@@ -19,6 +19,24 @@ java -jar kaer-server/target/kaer-server-0.1.0.jar
 
 管理令牌可授权一个或多个 `租户/应用/环境`，同一范围可配置多枚独立管理令牌，条目以逗号分隔。需要把控制台操作人写入发布记录时，可使用 `租户/应用/环境/操作人=令牌` 形式；同一范围多枚令牌分别配置展示名后，系统会按当前请求的工作空间选择对应操作人。发布命令支持基线修订检查、幂等、稳定分桶灰度、扩量、暂停、恢复和历史回滚。开启 `kaer.approval-required=true` 后，通过页面提交审批，另一枚同范围管理令牌查看内容并批准执行。此模式以凭据区分审批者；个人身份与企业目录集成见设计文档。
 
+## 拆分服务启动（控制面 + 分发面）
+
+`kaer-server` 保留为一体化启动入口，适合本机单进程调试。生产或独立扩容时，可分别启动控制面和分发面：
+
+| 进程 | 启动类 | 可执行包 | 默认端口 | 职责 |
+| --- | --- | --- | --- | --- |
+| 控制面 | `meepio.kaer.control.KaerControlApplication` | `kaer-control/target/kaer-control-0.1.0-exec.jar` | HTTP `8080` | 管理 API、草稿审批、发布/回滚、复制与实例查询 |
+| 分发面 | `meepio.kaer.distributor.KaerDistributorApplication` | `kaer-distributor/target/kaer-distributor-0.1.0-exec.jar` | gRPC `9080`，HTTP `8081` | 客户端 `Watch` / `GetSnapshot`、目标缓存、实例上报与在线状态维护 |
+
+拆分部署时两个进程必须连接同一个 MySQL 库，并配置相同的 `kaer.admins` 与 `kaer.clients` 凭证。两个进程各自暴露 `GET /internal/metrics`，控制面默认在 `8080`，分发面默认在 `8081`，采集器需要分别抓取。`kaer-console` 仍只反向代理控制面的 `8080`，客户端仍直连分发面的 `9080`（或后续注册中心发现返回的地址）。
+
+本机 H2 文件模式只建议用于一体化 `kaer-server`，不要让控制面和分发面两个进程同时打开同一个 H2 文件。两个独立进程各自启动示例如下：
+
+```sh
+java -jar kaer-control/target/kaer-control-0.1.0-exec.jar --spring.profiles.active=mysql --spring.sql.init.mode=never
+java -jar kaer-distributor/target/kaer-distributor-0.1.0-exec.jar --spring.profiles.active=mysql --spring.sql.init.mode=never
+```
+
 ## 本机 MySQL 调试入口
 
 本机 IDEA Server 运行配置关闭了自动建表。已有 MySQL 库升级到当前版本时，请先在目标库依次执行 `kaer-storage/src/main/resources/migrations/mysql-add-field-edit.sql`、`mysql-add-publication-operator.sql` 和 `mysql-add-target-change.sql`。缺少 `field_edit` 表会导致工作台加载配置列表时返回 HTTP 500；缺少 `publication.operator` 或 `target_change` 表会导致发布与增量分发失败。也可以在首次启动时设置 `kaer.storage.migrate=true`，由 `SchemaMigrationRunner` 按 `migrations/V*_{mysql|h2}.sql` 的版本顺序执行尚未应用的脚本；默认关闭，避免生产环境未经确认自动改表。
@@ -26,9 +44,10 @@ java -jar kaer-server/target/kaer-server-0.1.0.jar
 
 每个终端先进入工程根目录。以下命令使用已创建的本机调试凭据文件。Java 启动可使用 JDK 8。
 
-1. Server 入口为 `meepio.kaer.server.KaerServer`。执行 `source .local-debug.env`，再执行 `java -jar kaer-server/target/kaer-server-0.1.0.jar --spring.profiles.active=mysql --spring.sql.init.mode=never`。HTTP 管理端口 8080，gRPC 端口 9080。
-2. 控制台 Java 入口为 `meepio.kaer.console.KaerConsole`。IDEA 重新加载根 Maven 工程后直接运行 main，或执行 `java -jar kaer-console/target/kaer-console-0.1.0.jar`。打开 `http://127.0.0.1:5173/`，使用 KAER_ADMIN_SECRET 登录。Java 默认将 /api 转发到本机 8080，可用 KAER_API_ORIGIN 覆盖。Vue 编译产物随模块保存，日常 Java 启动无需 Node。修改 Vue 后，在 kaer-console 下执行 `npm ci && npm run build` 更新 src/main/resources/static，再重新构建 Java 模块。需要前端热更新时也可单独运行 `npm run dev`，同一时间只启动一个 5173 服务。
-3. 调试客户端入口为 `meepio.kaer.demo.DebugClient`。在另一个终端执行 `source .local-debug.env` 和 `java -jar kaer-debug-client/target/kaer-debug-client-0.1.0.jar`。首次使用新的数据库时，先从控制台发布 order 配置集。已准备的 kaer_debug 库含有该配置集。
+1. 一体化 Server 入口为 `meepio.kaer.server.KaerServer`，适合只启动一个 Java 进程调试全部功能。执行 `source .local-debug.env`，再执行 `java -jar kaer-server/target/kaer-server-0.1.0.jar --spring.profiles.active=mysql --spring.sql.init.mode=never`。HTTP 管理端口 8080，gRPC 端口 9080。
+2. 拆分调试时可分别以 `meepio.kaer.control.KaerControlApplication` 和 `meepio.kaer.distributor.KaerDistributorApplication` 启动控制面与分发面，或分别运行上述 `-exec.jar`。控制面占用 8080，分发面占用 gRPC 9080 与 HTTP 8081；两者需指向同一 MySQL 库。
+3. 控制台 Java 入口为 `meepio.kaer.console.KaerConsole`。IDEA 重新加载根 Maven 工程后直接运行 main，或执行 `java -jar kaer-console/target/kaer-console-0.1.0.jar`。打开 `http://127.0.0.1:5173/`，使用 KAER_ADMIN_SECRET 登录。Java 默认将 /api 转发到本机 8080，可用 KAER_API_ORIGIN 覆盖。Vue 编译产物随模块保存，日常 Java 启动无需 Node。修改 Vue 后，在 kaer-console 下执行 `npm ci && npm run build` 更新 src/main/resources/static，再重新构建 Java 模块。需要前端热更新时也可单独运行 `npm run dev`，同一时间只启动一个 5173 服务。
+4. 调试客户端入口为 `meepio.kaer.demo.DebugClient`。在另一个终端执行 `source .local-debug.env` 和 `java -jar kaer-debug-client/target/kaer-debug-client-0.1.0.jar`。首次使用新的数据库时，先从控制台发布 order 配置集。已准备的 kaer_debug 库含有该配置集。
 
 ## 普通 Java 原生 Demo
 
@@ -310,6 +329,8 @@ public class OrderConfigListener {
 
 服务端按 `target_change` 自增游标每秒增量扫描发布与站点变更，通过 `scope/dataSetId` 订阅索引只刷新受影响的连接，并每 30 秒全量核对一次作为兜底，通过 gRPC 通知 Java SDK。SDK 拉取并校验快照，替换当前配置后通知 Starter。Starter 更新已有 Bean 的匹配绑定，随后通知 Kaer 监听方法并发布兼容用的 Spring 事件。转换失败会记录字段名并保留该绑定旧值。实例 ACK 表示 SDK 已安装快照。多个字段与业务资源需要整体校验和一次切换时，使用核心 SDK 的 subscribe 回调。
 
+分发链路在异常和压力下保留有界处理能力：分发队列满、流暂不可写或目标计划查询失败时，受影响的配置集进入有界重试队列并按 `kaer.distribution.retry-batch-size`（默认 128）分批重试；全量核对按 `kaer.distribution.reconcile-batch-size`（默认 128）滚动执行，上一轮未完成时不会启动新一轮。实例上报由独立有界线程池异步持久化（`kaer.distribution.report-threads` 默认 2，`kaer.distribution.report-queue` 默认 2048），同一连接连续上报只保留最新一份，持久化失败只记录日志和指标，不关闭 Watch 连接。`GetSnapshot` 正文按 `scope + dataSetId + version` 进入 `SnapshotContentCache`，采用有界 LRU（`kaer.snapshot.cache.max-entries`、`kaer.snapshot.cache.max-bytes`）、TTL（`kaer.snapshot.cache-ttl-ms`）和并发 single-flight，未发布或读取失败的内容不缓存。`target_change` 由分发面定时按保留期分批清理（`kaer.distribution.change-retention-days` 默认 7 天、`kaer.distribution.change-cleanup-batches` 默认 10）。`GET /internal/metrics` 补充了快照缓存、上报队列与合并、重试队列、变更游标和清理等指标。
+
 首次明确的网络故障可使用有效磁盘快照启动；权限拒绝不触发降级。正常使用 TLS 时设置服务端 kaer.grpc.cert 和 kaer.grpc.key，客户端保持默认 TLS 并信任签发 CA。生产环境建议同时设置 `kaer.grpc.require-tls=true`，缺少证书或私钥时服务端将直接拒绝启动，避免静默退化为明文。管理 HTTP 及机房复制链路的 HTTPS 可通过平台网关或 Spring Boot 的 server.ssl 配置启用。管理 API 的异常响应已统一为受控错误结构，并关闭了 `server.error.include-message` 与 `server.error.include-stacktrace`，不会向调用方透出框架内部异常和堆栈。
 
 ## 跨节点运行
@@ -329,7 +350,10 @@ kaer.replica.token=${KAER_PEER_TOKEN}
 | 模块 | 内容 |
 | --- | --- |
 | kaer-protocol | Protobuf 协议、生成的 Java 消息、gRPC 方法描述 |
-| kaer-server | Spring Boot 服务、管理页面与 API、发布审批、复制与 gRPC 分发 |
+| kaer-server-common | 服务端共享层：鉴权、校验、错误结构、快照与目标模型、实例状态、报告保留和 Prometheus 指标 |
+| kaer-control | 控制面 Spring Boot 进程：管理 API、草稿审批、发布/回滚、复制与实例查询，默认 HTTP 8080 |
+| kaer-distributor | 分发面 Spring Boot 进程：gRPC 订阅与快照分发、目标缓存、实例上报和在线状态维护，默认 gRPC 9080、HTTP 8081 |
+| kaer-server | 一体化兼容启动入口，组合控制面与分发面，供本机调试和集成测试使用 |
 | kaer-storage | H2 表结构、发布与审批 Mapper、实例 ACK 和机房复制 SQL（MyBatis） |
 | kaer-core | 共享值注解、字段与 setter 的绑定逻辑及解码器接口，仅依赖 JDK |
 | kaer-client | EndpointProvider、直连实现、热更新、ACK、本地快照与恢复、普通对象注解绑定 |
@@ -337,9 +361,9 @@ kaer.replica.token=${KAER_PEER_TOKEN}
 | kaer-spring | Spring Bean 处理器、普通 @Value 刷新、属性源与 Spring 事件 |
 | kaer-spring-boot-starter | Config Data 导入、Boot 属性源排序和自动装配 |
 
-服务端代码按 `api`、`auth`、`distribution`、`draft`、`instance`、`release`、`site`、`support` 分包，存储层按 `mapper` 与 `model` 分包。`kaer-client` 暂保持单一包，`ChangeDispatcher`、`ObjectBindings`、`SnapshotCache` 等内部状态机依赖包私有可见性，拆包会把这些实现暴露为 public API。控制台当前只有 4 个类，协议模块是生成源码，均暂不增加层级。
+服务端同时按模块和包职责划分：`kaer-server-common` 提供 `auth`、`support`、共享 `release` 模型与快照、`instance` 在线状态和 `observability`；`kaer-control` 提供 `api`、`draft`、发布 `release` 和 `site`；`kaer-distributor` 提供 `distribution` 与实例维护定时任务。各模块继续使用 `meepio.kaer.server` 包路径，以保持内部可见性、现有测试导入和 Spring 组件扫描一致。存储层按 `mapper` 与 `model` 分包。`kaer-client` 暂保持单一包，`ChangeDispatcher`、`ObjectBindings`、`SnapshotCache` 等内部状态机依赖包私有可见性，拆包会把这些实现暴露为 public API。控制台当前只有 4 个类，协议模块是生成源码，均暂不增加层级。
 
-[正式架构设计](docs/架构设计.md)（v1.1，2026-12-23）补充了当前通知链路与协议、`target_change` 增量游标与订阅索引协作、百分比/IP 灰度实现、可靠性机制和上线前已知边界。本实现已覆盖发布、订阅、灰度、审批、回滚和只读副本的核心链路。企业 OIDC 登录与目录同步、完整租户/成员/RBAC 工作台、机房 ACK 汇总、自动故障切主、生产容量与灾备验收仍在设计范围内。协议当前支持整集发布及字段删除；已支持人工接管发布代次，配置集撤销墓碑待实现。
+[正式架构设计](docs/架构设计.md)（v1.3，2026-12-23）补充了控制面/分发面进程拆分、当前通知链路与协议、`target_change` 增量游标与订阅索引协作、百分比/IP 灰度实现、可靠性机制和上线前已知边界。本实现已覆盖发布、订阅、灰度、审批、回滚和只读副本的核心链路。企业 OIDC 登录与目录同步、完整租户/成员/RBAC 工作台、机房 ACK 汇总、自动故障切主、生产容量与灾备验收仍在设计范围内。协议当前支持整集发布及字段删除；已支持人工接管发布代次，配置集撤销墓碑待实现。
 ### 控制台变更对比与实例 IP
 
 编辑字段时会按 key、格式和文本对比加载时的快照。发布记录可任选两个内容版本逐项比较。编辑期间控制台每 15 秒检查一次当前配置集修订，发现新发布时保留当前输入并提供远端差异入口。实例回报的客户端 IP 来自 gRPC 连接对端；穿过四层代理时可能显示代理地址。老报告在该客户端再次上报后补齐。升级已有 MySQL 库时先执行 kaer-storage/src/main/resources/migrations/mysql-add-instance-ip.sql 一次，再启动新版 Server。

@@ -70,6 +70,10 @@
   <select id="latestChangeId" resultType="long">
     SELECT COALESCE(MAX(id),0) FROM target_change
   </select>
+  <!-- 按保留期分批删除过期的分发变更游标，控制单次删除量，避免长事务和锁表。 -->
+  <delete id="purgeChangesBefore">
+    DELETE FROM target_change WHERE created_at &lt; TIMESTAMPADD(DAY, -#{days}, CURRENT_TIMESTAMP) LIMIT 500
+  </delete>
   <insert id="appendChange">
     INSERT INTO target_change(scope,name,revision) VALUES(#{scope},#{dataSetId},#{revision})
   </insert>
@@ -97,6 +101,39 @@
       AND v.version=CASE WHEN s.candidate&gt;0 AND (s.percentage&gt;#{bucket} OR (s.percentage=0 AND EXISTS
         (SELECT 1 FROM gray_ip g WHERE g.scope=s.scope AND g.name=s.name AND g.version=s.candidate AND g.ip=#{ip}))) THEN s.candidate ELSE s.stable END
     WHERE s.scope=#{scope} AND s.name=#{dataSetId} AND NOT EXISTS (SELECT 1 FROM delivery_plan d WHERE d.scope=s.scope AND d.name=s.name)
+  </select>
+
+  <!--
+    一次读取当前生效计划及稳定/候选模拟快照摘要。
+    交付计划只要存在（含全部为 PENDING 的情况）就优先使用，以保持与原 target SQL 一致的可见性规则：
+    尚未确认的交付计划不能回退到 config_set 暴露新内容；若最大非 PENDING 修订不存在，则本查询返回空行。
+  -->
+  <select id="targetPlan" resultType="meepio.kaer.storage.model.TargetPlanRow">
+    SELECT 'DELIVERY' AS source, d.revision, d.stable, d.candidate, d.percentage,
+           COALESCE(r.generation,0) AS generation,
+           sv.digest AS stableDigest, cv.digest AS candidateDigest
+    FROM delivery_plan d
+    LEFT JOIN site_role r ON r.scope=d.scope
+    LEFT JOIN snapshot sv ON sv.scope=d.scope AND sv.name=d.name AND sv.version=d.stable
+    LEFT JOIN snapshot cv ON cv.scope=d.scope AND cv.name=d.name AND cv.version=d.candidate
+    WHERE d.scope=#{scope} AND d.name=#{dataSetId}
+      AND d.revision=(SELECT MAX(x.revision) FROM delivery_plan x
+        WHERE x.scope=#{scope} AND x.name=#{dataSetId} AND x.durability&lt;&gt;'PENDING')
+    UNION ALL
+    SELECT 'CONFIG' AS source, s.revision, s.stable, s.candidate, s.percentage,
+           COALESCE(r.generation,0) AS generation,
+           sv.digest AS stableDigest, cv.digest AS candidateDigest
+    FROM config_set s
+    LEFT JOIN site_role r ON r.scope=s.scope
+    LEFT JOIN snapshot sv ON sv.scope=s.scope AND sv.name=s.name AND sv.version=s.stable
+    LEFT JOIN snapshot cv ON cv.scope=s.scope AND cv.name=s.name AND cv.version=s.candidate
+    WHERE s.scope=#{scope} AND s.name=#{dataSetId}
+      AND NOT EXISTS (SELECT 1 FROM delivery_plan d WHERE d.scope=#{scope} AND d.name=#{dataSetId})
+  </select>
+
+  <!-- 交付计划在发布提交时冻结 IP 名单，分发节点只读该修订对应的不可变集合。 -->
+  <select id="deliveryIps" resultType="string">
+    SELECT ip FROM delivery_ip WHERE scope=#{scope} AND name=#{dataSetId} AND revision=#{revision} ORDER BY ip
   </select>
 
   <insert id="addGrayIp">INSERT INTO gray_ip(scope,name,version,ip) VALUES(#{scope},#{dataSetId},#{version},#{ip})</insert>

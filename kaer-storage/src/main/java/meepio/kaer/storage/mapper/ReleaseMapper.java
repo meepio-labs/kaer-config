@@ -3,6 +3,7 @@ package meepio.kaer.storage.mapper;
 import meepio.kaer.storage.model.FieldEditRow;
 import meepio.kaer.storage.model.ReleasePlan;
 import meepio.kaer.storage.model.SnapshotRow;
+import meepio.kaer.storage.model.TargetPlanRow;
 import meepio.kaer.storage.model.TargetRow;
 
 import java.util.List;
@@ -64,6 +65,9 @@ public interface ReleaseMapper {
     /** 返回当前最大变更 ID，节点启动时用它作为增量起点。 */
     long latestChangeId();
 
+    /** 按创建时间分批删除超出保留期的分发变更游标，单批最多 500 条。 */
+    int purgeChangesBefore(@Param("days") int days);
+
     /** 追加供副本重放的原始命令，与计划更新在同一事务提交。 */
     void appendEvent(@Param("scope") String scope,
             @Param("dataSetId") String dataSetId,
@@ -75,6 +79,16 @@ public interface ReleaseMapper {
 
     /** 按固定桶号选择稳定或候选快照，并一起查询计划修订和内容摘要。 */
     TargetRow target(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("bucket") int bucket, @Param("ip") String ip);
+
+    /**
+     * 一次查询读取当前生效的交付计划或配置集计划，并携带稳定、候选两份快照摘要和站点代次。
+     * 分发节点按配置集缓存该结果，再在内存中为每个实例计算目标版本。
+     */
+    TargetPlanRow targetPlan(@Param("scope") String scope, @Param("dataSetId") String dataSetId);
+
+    /** 读取某次跨机房交付计划冻结的灰度 IP，避免二次读取可变配置计划。 */
+    List<String> deliveryIps(@Param("scope") String scope, @Param("dataSetId") String dataSetId,
+                             @Param("revision") long revision);
 
     void addGrayIp(@Param("scope") String scope,@Param("dataSetId") String dataSetId,@Param("version") long version,@Param("ip") String ip);
     List<String> grayIps(@Param("scope") String scope,@Param("dataSetId") String dataSetId,@Param("version") long version);
