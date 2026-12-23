@@ -36,3 +36,47 @@ fieldset{margin:0;padding:0;border:0;min-width:0;display:grid;gap:14px}.row:empt
 
 .appbar .guide-links{margin-left:auto;display:flex;gap:14px;padding:0 12px;background:transparent;border:0}.guide-links a{color:#e1edf7;font-size:14px;white-space:nowrap}.guide-links a:hover{text-decoration:underline}
 @media(max-width:560px){.appbar{height:auto;min-height:56px;flex-wrap:wrap;row-gap:5px}.appbar .guide-links{gap:8px;padding:0 6px}}
+
+/* 新增/修改配置项弹窗：更宽的编辑区域、格式选择控件与格式化操作。 */
+.field-editor-dialog{width:min(900px,calc(100% - 32px))}
+.field-editor-dialog .field-edit{padding:0;gap:0;max-height:calc(100vh - 40px);overflow:hidden;display:flex;flex-direction:column}
+.field-editor-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:22px 28px 16px;border-bottom:1px solid var(--line);flex:none}
+.field-editor-body{display:grid;gap:16px;padding:20px 28px;overflow:auto;flex:1;min-height:0}
+.field-editor-head h3{font-size:18px}
+.field-editor-head small{display:block;margin-top:4px}
+.dialog-close{border:0;background:transparent;color:#728095;font-size:24px;line-height:1;padding:2px 6px;font-weight:400}
+.dialog-close:hover:not(:disabled){border-color:transparent;color:#243345;background:#f1f4f9}
+.format-row{display:grid;gap:7px}.field-caption{font-size:13px;font-weight:550}
+.format-options{display:flex;gap:10px;flex-wrap:wrap}
+.format-choice{display:inline-flex;align-items:center;gap:7px;min-width:76px;padding:7px 12px;border:1px solid #cfd8e4;border-radius:6px;background:#fff;cursor:pointer;font-weight:550}
+.format-choice input{width:15px;height:15px;margin:0;padding:0;accent-color:var(--blue)}
+.format-choice.selected{border-color:#7ca4e8;background:#f0f6ff;color:#17489f;box-shadow:inset 0 0 0 1px #7ca4e8}
+.value-field{display:grid;gap:7px}.value-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.value-actions{display:flex;gap:8px}
+.validate-button{color:#255bc5;border-color:#aac2ee;background:#f5f9ff}
+.validate-button:hover:not(:disabled){border-color:#255bc5;color:#17489f;background:#eaf3ff}
+.format-button{color:#b86b17;border-color:#e5bf95;background:#fff9f2}
+.format-button:hover:not(:disabled){border-color:#b86b17;color:#924d07;background:#fff3e4}
+.code-editor-shell{display:flex;height:clamp(240px,36vh,400px);min-height:220px;border:1px solid #d5dde9;border-radius:8px;overflow:hidden;background:#fbfcfe;box-shadow:inset 0 1px 2px rgba(31,49,77,.05)}
+.code-editor-gutter{flex:none;width:50px;overflow:hidden;background:#f1f4f9;border-right:1px solid #dfe5ee;user-select:none}
+.code-editor-lines{padding:12px 0;font-family:var(--mono);font-size:13px;line-height:1.65;will-change:transform}
+.code-editor-line{padding:0 10px;text-align:right;color:#8a97ab;font-variant-numeric:tabular-nums}
+.code-editor-main{position:relative;flex:1;min-width:0;overflow:hidden}
+.code-editor-highlight,.code-editor-input{position:absolute;inset:0;margin:0;box-sizing:border-box;font-family:var(--mono);font-size:13px;line-height:1.65;letter-spacing:normal;word-spacing:normal;tab-size:2;white-space:pre;padding:12px 14px}
+.code-editor-highlight{overflow:auto;pointer-events:none;color:#243345;background:transparent;scrollbar-width:none}
+.code-editor-highlight::-webkit-scrollbar{display:none}
+.code-editor-highlight code{font:inherit;white-space:pre}
+.code-editor-input{width:100%;height:100%;border:0;outline:none;resize:none;overflow:auto;background:transparent;color:transparent;-webkit-text-fill-color:transparent;caret-color:#243345}
+.code-editor-input::selection{background:rgba(80,140,240,.25)}
+.code-editor-highlight .tok-key{color:#1f5fbf}
+.code-editor-highlight .tok-string{color:#b4423a}
+.code-editor-highlight .tok-number{color:#167a52}
+.code-editor-highlight .tok-literal{color:#7b3fb8}
+.code-editor-highlight .tok-punct{color:#6b778c}
+.code-editor-highlight .tok-tag{color:#b23c5a}
+.code-editor-highlight .tok-attr{color:#9a6700}
+.code-editor-highlight .tok-comment{color:#8a97a9;font-style:italic}
+.code-editor-highlight .tok-meta{color:#7b4bb5}
+.value-meta{display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:12px}
+.field-ok{color:#23704a;font-weight:550}
+.field-actions{display:flex;justify-content:flex-end;gap:10px;padding:14px 28px 18px;border-top:1px solid var(--line);background:#fff;flex:none}
+@media(max-width:680px){.field-editor-head{padding:18px 18px 13px}.field-editor-body{padding:16px 18px}.field-actions{padding:12px 18px 16px}.code-editor-shell{height:clamp(200px,34vh,300px);min-height:200px}.code-editor-gutter{width:42px}.value-heading{align-items:flex-start;flex-direction:column}.value-actions{width:100%}}

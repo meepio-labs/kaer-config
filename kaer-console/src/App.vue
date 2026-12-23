@@ -1,11 +1,12 @@
 <script setup>
 import { computed, ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
-import { formats, formatError, validateFields } from './fields.js'
+import { formats, formatError, formatLabel, formatValue, validateFields } from './fields.js'
 
 import ApplicationInstances from './ApplicationInstances.vue'
 import SiteFailover from './SiteFailover.vue'
 import ReleaseHistory from './ReleaseHistory.vue'
 import FieldDiff from './FieldDiff.vue'
+import CodeEditor from './CodeEditor.vue'
 import { compareFields, labels } from './diff.js'
 
 const baseline = ref([]), comparison = ref(null), remote = ref(null)
@@ -14,7 +15,8 @@ const changes = computed(() => compareFields(baseline.value, fields.value))
 const fieldStates = computed(() => new Map(changes.value.map(item => [item.key, item.type])))
 const latestVersion = computed(() => Number(remote.value?.LATEST ?? selected.value?.LATEST ?? 0))
 // 行编辑先写入独立副本，取消时保留列表和发布快照。
-const editingField = ref(null), fieldError = ref(''), stableFields = ref([])
+const editingField = ref(null), fieldError = ref(''), fieldMessage = ref(''), stableFields = ref([])
+const fieldFormatError = computed(() => editingField.value ? formatError(editingField.value) : '')
 const addingField = ref(false), fieldEditor = ref(null), addButton = ref(null)
 const editRows = ref([]), chosenIds = ref([]), savingField = ref(false)
 const selectedChanges = computed(() => changes.value.filter(c => editRows.value.some(e => e.key === c.key && chosenIds.value.includes(e.id))))
@@ -23,6 +25,7 @@ async function beginField(field) {
   addingField.value = !field
   editingField.value = field ? {...field} : makeField()
   fieldError.value = ''
+  fieldMessage.value = ''
   await nextTick()
   fieldEditor.value.showModal()
   fieldEditor.value.querySelector(addingField.value ? 'input' : 'textarea').focus()
@@ -31,6 +34,31 @@ function closeField() {
   if (savingField.value) return
   fieldEditor.value.close()
   editingField.value = null
+  fieldError.value = ''
+  fieldMessage.value = ''
+}
+/** 用户重新输入或切换格式时清除上一轮校验提示。 */
+function clearFieldStatus() {
+  fieldError.value = ''
+  fieldMessage.value = ''
+}
+/** 显式校验当前值，成功时给出提示，失败时沿用保存校验的错误文案。 */
+function validateEditingField() {
+  const error = formatError(editingField.value)
+  fieldError.value = error
+  fieldMessage.value = error ? '' : '格式校验通过'
+}
+/** 只在当前格式可格式化时转换文本；解析失败保留原值并显示错误。 */
+function formatEditingField() {
+  if (!editingField.value || editingField.value.format === 'STRING') return
+  try {
+    editingField.value.value = formatValue(editingField.value)
+    fieldError.value = ''
+    fieldMessage.value = formatLabel(editingField.value.format) + ' 已格式化'
+  } catch (e) {
+    fieldError.value = e.message
+    fieldMessage.value = ''
+  }
 }
 async function persistField(key, after) {
   const previous = editRows.value.find(e => e.key===key)
@@ -44,6 +72,7 @@ async function persistField(key, after) {
 async function saveField() {
   if (savingField.value) return
   const field = editingField.value
+  fieldMessage.value = ''
   savingField.value = true
   try {
     const [after] = validateFields([field])
@@ -442,14 +471,42 @@ async function approve(draft) {
                 <FieldDiff v-if="rowDiff" :changes="[rowDiff]" before="已发布" after="当前编辑"/>
                 <footer><button type="button" @click="diffDialog.close()">关闭</button></footer>
               </dialog>
-                <dialog v-if="editingField" ref="fieldEditor" class="field-dialog" aria-labelledby="field-editor-heading" @cancel.prevent="closeField">
+                <dialog v-if="editingField" ref="fieldEditor" class="field-dialog field-editor-dialog" aria-labelledby="field-editor-heading" @cancel.prevent="closeField">
                   <div class="field-edit">
-                  <h3 id="field-editor-heading">{{addingField ? '新增配置项' : '编辑配置项'}}</h3>
-                  <label>配置键<input v-model="editingField.key" :readonly="!addingField" @keydown.enter.prevent="saveField" aria-label="配置键"></label>
-                  <label>格式<select v-model="editingField.format"><option v-for="format in formats" :key="format">{{format}}</option></select></label>
-                  <label>配置值<textarea v-model="editingField.value" rows="4" aria-label="配置值"></textarea></label>
-                  <small v-if="fieldError || formatError(editingField)" role="alert" class="bad">{{fieldError || formatError(editingField)}}</small>
-                  <div><button type="button" @click="closeField" :disabled="savingField">取消</button> <button type="button" class="primary" @click="saveField" :disabled="savingField">保存变更</button></div></div>
+                    <div class="field-editor-head">
+                      <div>
+                        <h3 id="field-editor-heading">{{addingField ? '新增配置项' : '编辑配置项'}}</h3>
+                        <small>{{addingField ? '填写配置键、选择格式并录入配置值。' : '修改后保存为待发布快照。'}}</small>
+                      </div>
+                      <button type="button" class="dialog-close" aria-label="关闭编辑弹窗" :disabled="savingField" @click="closeField">×</button>
+                    </div>
+                    <div class="field-editor-body">
+                    <label>配置键<input v-model="editingField.key" :readonly="!addingField" @keydown.enter.prevent="saveField" @input="clearFieldStatus" aria-label="配置键"></label>
+                    <div class="format-row">
+                      <span class="field-caption">值格式</span>
+                      <div class="format-options" role="radiogroup" aria-label="配置值格式">
+                        <label v-for="format in formats" :key="format" class="format-choice" :class="{selected: editingField.format===format}">
+                          <input type="radio" name="field-format" :value="format" v-model="editingField.format" @change="clearFieldStatus">
+                          <span>{{formatLabel(format)}}</span>
+                        </label>
+                      </div>
+                    </div>
+                    <div class="value-field">
+                      <div class="value-heading">
+                        <label class="field-caption" for="field-value">配置值</label>
+                        <div class="value-actions">
+                          <button type="button" class="validate-button" :disabled="savingField" @click="validateEditingField">校验</button>
+                          <button type="button" class="format-button" :disabled="savingField || editingField.format==='STRING'" :title="editingField.format==='STRING' ? '纯文本无需格式化' : '格式化 '+formatLabel(editingField.format)" @click="formatEditingField">格式化</button>
+                        </div>
+                      </div>
+                      <CodeEditor id="field-value" v-model="editingField.value" :format="editingField.format" @input="clearFieldStatus" />
+                      <div class="value-meta"><span>{{formatLabel(editingField.format)}}</span><span>{{editingField.value.length}} 字符</span></div>
+                      <small v-if="fieldError || fieldFormatError" role="alert" class="bad">{{fieldError || fieldFormatError}}</small>
+                      <small v-else-if="fieldMessage" role="status" class="field-ok">{{fieldMessage}}</small>
+                    </div>
+                    </div>
+                    <div class="field-actions"><button type="button" :disabled="savingField" @click="closeField">取消</button><button type="button" class="primary" :disabled="savingField" @click="saveField">{{savingField ? '保存中…' : '保存变更'}}</button></div>
+                  </div>
                 </dialog>
               <dialog ref="releaseDialog" class="field-dialog review-dialog" :aria-label="reviewMode ? '提交审批' : '发布确认'" @cancel="busy && $event.preventDefault()">
                 <h2>{{reviewMode ? '提交审批' : '发布确认'}}</h2>
