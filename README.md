@@ -288,6 +288,8 @@ kaer.replica.token=${KAER_PEER_TOKEN}
 | kaer-spring | Spring Bean 处理器、普通 @Value 刷新、属性源与 Spring 事件 |
 | kaer-spring-boot-starter | Config Data 导入、Boot 属性源排序和自动装配 |
 
+服务端代码按 `api`、`auth`、`distribution`、`draft`、`instance`、`release`、`site`、`support` 分包，存储层按 `mapper` 与 `model` 分包。`kaer-client` 暂保持单一包，`ChangeDispatcher`、`ObjectBindings`、`SnapshotCache` 等内部状态机依赖包私有可见性，拆包会把这些实现暴露为 public API。控制台当前只有 4 个类，协议模块是生成源码，均暂不增加层级。
+
 [正式架构设计](docs/架构设计.md) 描述一期目标。本实现已覆盖发布、订阅、灰度、审批、回滚和只读副本的核心链路。企业 OIDC 登录与目录同步、完整租户/成员/RBAC 工作台、机房 ACK 汇总、自动故障切主、生产容量与灾备验收仍在设计范围内。协议当前支持整集发布及字段删除；已支持人工接管发布代次，配置集撤销墓碑待实现。
 ### 控制台变更对比与实例 IP
 

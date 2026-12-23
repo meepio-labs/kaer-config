@@ -1,5 +1,7 @@
 package meepio.kaer.server;
 
+import meepio.kaer.server.auth.Access;
+
 import java.util.Arrays;
 import org.junit.Test;
 import org.springframework.web.server.ResponseStatusException;

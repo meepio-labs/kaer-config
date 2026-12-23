@@ -1,5 +1,7 @@
 package meepio.kaer.storage;
 
+import meepio.kaer.storage.mapper.ReleaseMapper;
+
 import javax.sql.DataSource;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.mybatis.spring.SqlSessionFactoryBean;
