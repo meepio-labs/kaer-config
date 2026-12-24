@@ -1,0 +1,28 @@
+README.md
+  h_3407f4a8b1f0e2 371,375,387
+docs/架构设计.md
+  h_3407f4a8b1f0e2 5,422,425-427,443,451
+kaer-client/src/main/java/meepio/kaer/client/SnapshotCache.java
+  h_3407f4a8b1f0e2 9,15-17,21-24,46,64,71,77-98
+kaer-client/src/test/java/meepio/kaer/client/LifecycleTest.java
+  h_3407f4a8b1f0e2 4-5,9,11,73-107
+kaer-client/src/test/java/meepio/kaer/client/SnapshotCacheTest.java
+  h_3407f4a8b1f0e2 1-120
+kaer-server/src/test/java/meepio/kaer/server/distribution/DistributionBackpressureTest.java
+  h_3407f4a8b1f0e2 1-433
+kaer-server/src/test/java/meepio/kaer/server/release/TargetPlanCacheTest.java
+  h_3407f4a8b1f0e2 28-29,41,193-226
+kaer-server/src/test/java/meepio/kaer/server/site/ReplicationRecoveryTest.java
+  h_3407f4a8b1f0e2 1-149
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "499c02b78c919b76f78eb63e81b27c64be1c00d6",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
