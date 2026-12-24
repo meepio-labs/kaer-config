@@ -59,11 +59,21 @@ public class KaerMetrics {
     private final AtomicBoolean replicationActive = new AtomicBoolean();
     /** 副本进入复制跟随状态的时间，单位为秒；首轮同步完成前作为就绪宽限起点。 */
     private final AtomicLong replicationStartedAt = new AtomicLong();
+    /** 最近一次凭证文件重载成功时间，单位为秒；未启用文件热加载时为 0。 */
+    private final AtomicLong authReloadLastSuccessTimestamp = new AtomicLong();
+    /** 最近一次凭证文件重载失败时间，单位为秒；重复的相同失败不会刷新该时间。 */
+    private final AtomicLong authReloadLastFailureTimestamp = new AtomicLong();
+    /** 最近一次副本同步失败时间，单位为秒；成功恢复后仍保留用于排查最近一次异常。 */
+    private final AtomicLong replicationLastFailureTimestamp = new AtomicLong();
+    /** 副本当前连续同步失败轮次，成功同步或重新进入复制状态时清零。 */
+    private final AtomicLong replicationConsecutiveFailures = new AtomicLong();
 
     /** 新建立 Watch 连接的累计次数。 */
     private final Counter watchesOpened;
     /** 关闭 Watch 连接的累计次数。 */
     private final Counter watchesClosed;
+    /** 因客户端凭证被吊销而强制断开的 Watch 连接累计次数。 */
+    private final Counter watchesRevoked;
     /** 新增配置集订阅的累计次数。 */
     private final Counter subscriptionsAdded;
     /** 移除配置集订阅的累计次数。 */
@@ -160,6 +170,10 @@ public class KaerMetrics {
     private final Counter changesPurged;
     /** target_change 保留期清理任务失败次数。 */
     private final Counter changePurgeFailures;
+    /** 凭证文件重载成功次数。 */
+    private final Counter authReloadsSucceeded;
+    /** 凭证文件重载失败次数；相同失败指纹只计一次，文件恢复或内容变化后重新计数。 */
+    private final Counter authReloadsFailed;
 
     /** 分发轮询耗时。 */
     private final Timer pollTimer;
@@ -180,6 +194,7 @@ public class KaerMetrics {
     public KaerMetrics(MeterRegistry registry) {
         watchesOpened = counter(registry, "kaer.distribution.watches.opened", "累计建立的 Watch 连接数");
         watchesClosed = counter(registry, "kaer.distribution.watches.closed", "累计关闭的 Watch 连接数");
+        watchesRevoked = counter(registry, "kaer.distribution.watches.revoked", "因客户端凭证吊销而强制关闭的 Watch 连接数");
         subscriptionsAdded = counter(registry, "kaer.distribution.subscriptions.added", "累计新增的配置集订阅数");
         subscriptionsRemoved = counter(registry, "kaer.distribution.subscriptions.removed", "累计移除的配置集订阅数");
         targetsSent = counter(registry, "kaer.distribution.targets.sent", "累计成功下发的目标通知数");
@@ -228,6 +243,8 @@ public class KaerMetrics {
         replicationReceiptsConfirmed = counter(registry, "kaer.replication.receipts.confirmed", "主站确认的交付回执数");
         changesPurged = counter(registry, "kaer.distribution.changes.purged", "按保留期清理的 target_change 行数");
         changePurgeFailures = counter(registry, "kaer.distribution.changes.purge.failures", "target_change 保留期清理失败次数");
+        authReloadsSucceeded = counter(registry, "kaer.auth.reloads.succeeded", "凭证文件重载成功次数");
+        authReloadsFailed = counter(registry, "kaer.auth.reloads.failed", "凭证文件重载失败次数（相同失败只计一次）");
 
         pollTimer = timer(registry, "kaer.distribution.poll", "分发轮询耗时");
         planLoadTimer = timer(registry, "kaer.distribution.plan.load", "单个配置集目标计划加载耗时");
@@ -259,6 +276,10 @@ public class KaerMetrics {
         gauge(registry, "kaer.replication.lag", "最近一次同步观测到的最大配置集修订落后量", replicationLag);
         gauge(registry, "kaer.replication.pending.receipts", "最近一次同步观测到的待确认交付数", replicationPendingReceipts);
         gauge(registry, "kaer.replication.last.sync.timestamp.seconds", "最近一次副本同步成功时间", replicationLastSyncTimestamp);
+        gauge(registry, "kaer.replication.last.failure.timestamp.seconds", "最近一次副本同步失败时间", replicationLastFailureTimestamp);
+        gauge(registry, "kaer.replication.consecutive.failures", "副本当前连续同步失败轮次", replicationConsecutiveFailures);
+        gauge(registry, "kaer.auth.reload.last.success.timestamp.seconds", "最近一次凭证文件重载成功时间", authReloadLastSuccessTimestamp);
+        gauge(registry, "kaer.auth.reload.last.failure.timestamp.seconds", "最近一次凭证文件重载失败时间", authReloadLastFailureTimestamp);
         // 角色激活状态使用 0/1 仪表暴露，供 Prometheus 告警区分当前节点是否承担分发或复制职责，
         // 避免控制面、主站节点因未启用对应后台任务而误报鲜度告警。
         Gauge.builder("kaer.distribution.active", distributionActive, value -> value.get() ? 1.0 : 0.0)
@@ -279,6 +300,8 @@ public class KaerMetrics {
         watchesClosed.increment();
         activeWatches.updateAndGet(value -> Math.max(0L, value - 1L));
     }
+    /** 客户端凭证被吊销导致连接强制关闭时累计计数；在线连接数由 watchClosed 扣减。 */
+    public void watchRevoked() { watchesRevoked.increment(); }
     /** 订阅新增时同步累计总数和当前在线订阅数。 */
     public void subscriptionsAdded(int count) {
         if (count <= 0) return;
@@ -439,6 +462,8 @@ public class KaerMetrics {
     public void replicationStarted() {
         if (replicationActive.compareAndSet(false, true)) {
             replicationStartedAt.set(System.currentTimeMillis() / 1000L);
+            // 重新进入复制跟随状态代表新一轮连续失败统计，避免沿用停机前的旧失败计数。
+            replicationConsecutiveFailures.set(0L);
         }
     }
     /** 标记副本已停止复制跟随（封写、提升为主站或停机），健康检查跳过复制判定。 */
@@ -457,11 +482,24 @@ public class KaerMetrics {
         replicationLag.set(Math.max(0L, lag));
         replicationPendingReceipts.set(Math.max(0L, pending));
         replicationLastSyncTimestamp.set(System.currentTimeMillis() / 1000L);
+        replicationConsecutiveFailures.set(0L);
     }
-    /** 副本同步失败。 */
+    /** 副本同步失败：累计失败轮次、连续失败数并记录最近失败时间。 */
     public void replicationSyncFailed(long nanos) {
         replicationSyncFailures.increment();
         replicationSyncTimer.record(nanos, TimeUnit.NANOSECONDS);
+        replicationConsecutiveFailures.incrementAndGet();
+        replicationLastFailureTimestamp.set(System.currentTimeMillis() / 1000L);
+    }
+    /** 凭证文件重载成功，累计成功次数并刷新最近成功时间。 */
+    public void authReloadSucceeded() {
+        authReloadsSucceeded.increment();
+        authReloadLastSuccessTimestamp.set(System.currentTimeMillis() / 1000L);
+    }
+    /** 凭证文件重载失败，累计失败次数并刷新最近失败时间。 */
+    public void authReloadFailed() {
+        authReloadsFailed.increment();
+        authReloadLastFailureTimestamp.set(System.currentTimeMillis() / 1000L);
     }
     /** 副本重放一条发布命令。 */
     public void replicationEventReplayed() { replicationEventsReplayed.increment(); }

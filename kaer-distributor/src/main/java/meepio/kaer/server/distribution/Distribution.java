@@ -58,6 +58,12 @@ public class Distribution implements ServerInterceptor {
     private static final Context.Key<String> INSTANCE = Context.key("instance");
     /** 建流时从 gRPC 传输层读取的对端 IP，供实例回报展示。 */
     private static final Context.Key<String> CLIENT_IP = Context.key("client-ip");
+    /**
+     * 当前连接使用的客户端凭证摘要。
+     *
+     * <p>只保存 SHA-256 摘要而不保存令牌明文，用于在凭证轮换时按摘要匹配并断开已吊销的在线会话。
+     */
+    private static final Context.Key<String> CREDENTIAL_DIGEST = Context.key("credential-digest");
     /** 实例名对应的 gRPC 请求头。 */
     private static final Metadata.Key<String> INSTANCE_HEADER = Metadata.Key.of("kaer-instance", Metadata.ASCII_STRING_MARSHALLER);
     /** 客户端声明可接受消息编码的 gRPC 请求头，用于判断客户端是否支持 Gzip。 */
@@ -112,6 +118,8 @@ public class Distribution implements ServerInterceptor {
     private final ReleaseMapper releases;
     /** 记录连接、订阅、目标下发、轮询、快照拉取和实例上报指标。 */
     private final KaerMetrics metrics;
+    /** 凭证吊销监听器，启动时注册到 Access，停机时注销，避免热加载线程持有已关闭组件的引用。 */
+    private final Access.RevocationListener revocationListener = this::revokeWatches;
     /** 异步执行目标计算与 gRPC 下行通知的有界线程池，启动阶段创建，关闭阶段销毁。 */
     private volatile ThreadPoolExecutor dispatch;
     /** 异步持久化实例报告的有界线程池，把数据库事务从 gRPC 上行回调线程隔离。 */
@@ -220,6 +228,8 @@ public class Distribution implements ServerInterceptor {
         NettyServerBuilder builder = NettyServerBuilder.forAddress(new InetSocketAddress(host, port));
         if (!cert.isEmpty()) builder.useTransportSecurity(new File(cert), new File(key));
         server = builder.addService(ServerInterceptors.intercept(service, this)).build().start();
+        // 服务启动后注册吊销监听，确保收到快照切换通知时可以安全关闭已经建立的在线流。
+        access.addRevocationListener(revocationListener);
         lastReconcileAt = System.currentTimeMillis();
         // 允许测试缩短轮询间隔，但限制最小 10 毫秒，避免配置错误形成忙循环。
         long poll = Math.max(10L, pollMillis);
@@ -237,6 +247,8 @@ public class Distribution implements ServerInterceptor {
     @PreDestroy
     public void stop() {
         if (!stopped.compareAndSet(false, true)) return;
+        // 先注销吊销监听，再逐步关闭调度器和在线流，避免停机期间再次收到凭证变更回调。
+        access.removeRevocationListener(revocationListener);
         timer.shutdownNow();
         notifyJitterScheduler.shutdownNow();
         ThreadPoolExecutor pool = dispatch;
@@ -273,8 +285,10 @@ public class Distribution implements ServerInterceptor {
     public <Q, R> ServerCall.Listener<Q> interceptCall(ServerCall<Q, R> call, Metadata headers,
                                                         ServerCallHandler<Q, R> next) {
         String scope = access.scope(headers.get(Rpc.TOKEN), false);
+        String credentialDigest = Access.bearerDigest(headers.get(Rpc.TOKEN));
         String instance = headers.get(INSTANCE_HEADER);
-        if (scope == null || instance == null || !instance.matches("[a-zA-Z0-9_.-]{1,128}")) {
+        if (scope == null || credentialDigest == null || instance == null
+                || !instance.matches("[a-zA-Z0-9_.-]{1,128}")) {
             call.close(Status.UNAUTHENTICATED, new Metadata());
             return new ServerCall.Listener<Q>() { };
         }
@@ -284,9 +298,14 @@ public class Distribution implements ServerInterceptor {
                 ? peer.getAddress().getHostAddress().split("%", 2)[0] : "";
         // 读取客户端声明的可接受编码，后续 GetSnapshot 只在客户端支持 gzip 时显式请求压缩。
         boolean acceptsGzip = acceptsGzip(headers);
-        return Contexts.interceptCall(Context.current().withValues(SCOPE, scope, INSTANCE, instance, CLIENT_IP, ip,
-                        ACCEPTS_GZIP, acceptsGzip),
-                call, headers, next);
+        // gRPC 的 withValues 最多接收四组键值，这里逐项写入，避免新增凭证摘要后超过重载上限。
+        Context context = Context.current()
+                .withValue(SCOPE, scope)
+                .withValue(INSTANCE, instance)
+                .withValue(CLIENT_IP, ip)
+                .withValue(CREDENTIAL_DIGEST, credentialDigest)
+                .withValue(ACCEPTS_GZIP, acceptsGzip);
+        return Contexts.interceptCall(context, call, headers, next);
     }
 
     /** 判断客户端是否在 grpc-accept-encoding 中声明支持 gzip。 */
@@ -350,7 +369,7 @@ public class Distribution implements ServerInterceptor {
 
     /** 为每条流独立记录订阅及通知进度，取消时移出扫描集合。 */
     private StreamObserver<Wire.ClientReport> watch(StreamObserver<Wire.Target> out) {
-        Watch watch = new Watch(SCOPE.get(), INSTANCE.get(), CLIENT_IP.get(), out);
+        Watch watch = new Watch(SCOPE.get(), INSTANCE.get(), CLIENT_IP.get(), CREDENTIAL_DIGEST.get(), out);
         watches.add(watch);
         metrics.watchOpened();
         try {
@@ -360,6 +379,29 @@ public class Distribution implements ServerInterceptor {
             throw e;
         }
         return watch;
+    }
+
+    /**
+     * 处理一批被吊销的客户端凭证：关闭匹配摘要的在线 Watch，并返回连接关闭原因。
+     *
+     * <p>该方法由凭证重载线程或手动 reload 调用，必须先复制在线连接快照再逐个关闭，避免边遍历
+     * ConcurrentHashMap 边由关闭回调触发移除。removeWatch 负责幂等去重，只有真正完成在线到关闭
+     * 切换的连接才累计吊销指标并写入 UNAUTHENTICATED，防止并发 reload 重复计数。</p>
+     *
+     * @param credentialDigests 被移除或授权范围发生变化的客户端令牌摘要集合
+     */
+    private void revokeWatches(Set<String> credentialDigests) {
+        if (credentialDigests == null || credentialDigests.isEmpty() || stopped.get()) return;
+        int revoked = 0;
+        for (Watch watch : new ArrayList<>(watches)) {
+            if (watch.credentialDigest == null || !credentialDigests.contains(watch.credentialDigest)) continue;
+            if (!removeWatch(watch)) continue;
+            metrics.watchRevoked();
+            // removeWatch 已经释放连接锁，这里只通过 closeWithError 获取发送锁，避免锁嵌套。
+            watch.closeWithError(Status.UNAUTHENTICATED);
+            revoked++;
+        }
+        if (revoked > 0) LOG.info("closed {} active watch(es) after client credential revocation", revoked);
     }
 
     /**
@@ -683,6 +725,8 @@ public class Distribution implements ServerInterceptor {
 
         /** 流创建时固定的授权范围和实例名。 */
         final String scope, instance, clientIp;
+        /** 建流时使用的客户端凭证摘要，用于凭证轮换时精确匹配并断开对应连接。 */
+        final String credentialDigest;
         /** 向客户端推送目标的输出端。 */
         final StreamObserver<Wire.Target> out;
         /** 串行化所有下行 gRPC 写入，避免分发线程与取消/关闭回调并发写同一个流。 */
@@ -707,10 +751,11 @@ public class Distribution implements ServerInterceptor {
         Wire.ClientReport last;
 
         /** 保存本次建流身份，新连接从空的发送记录开始。 */
-        Watch(String scope, String instance, String clientIp, StreamObserver<Wire.Target> out) {
+        Watch(String scope, String instance, String clientIp, String credentialDigest, StreamObserver<Wire.Target> out) {
             this.clientIp = clientIp;
             this.scope = scope;
             this.instance = instance;
+            this.credentialDigest = credentialDigest;
             this.out = out;
         }
 

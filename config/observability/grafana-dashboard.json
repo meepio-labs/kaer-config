@@ -339,6 +339,11 @@
           "refId": "B",
           "expr": "sum(kaer_distribution_active_subscriptions{kaer_role=~\"$kaer_role\"})",
           "legendFormat": "在线订阅"
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (instance) (rate(kaer_distribution_watches_revoked_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 吊销/秒"
         }
       ]
     },
@@ -457,6 +462,11 @@
           "refId": "B",
           "expr": "sum by (instance) (rate(kaer_distribution_poll_failures_total{kaer_role=~\"$kaer_role\"}[1m]))",
           "legendFormat": "{{instance}} 失败/秒"
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (instance) (rate(kaer_auth_reloads_failed_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 凭证热加载失败/秒"
         }
       ]
     },
@@ -870,6 +880,16 @@
           "refId": "C",
           "expr": "max by (instance) (time() - kaer_replication_last_sync_timestamp_seconds{kaer_role=~\"$kaer_role\"})",
           "legendFormat": "{{instance}} 距上次成功同步(秒)"
+        },
+        {
+          "refId": "D",
+          "expr": "max by (instance) (kaer_replication_consecutive_failures{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}} 连续失败轮次"
+        },
+        {
+          "refId": "E",
+          "expr": "max by (instance) ((kaer_replication_last_failure_timestamp_seconds{kaer_role=~\"$kaer_role\"} > 0) * (time() - kaer_replication_last_failure_timestamp_seconds{kaer_role=~\"$kaer_role\"}))",
+          "legendFormat": "{{instance}} 距上次失败(秒)"
         }
       ]
     },

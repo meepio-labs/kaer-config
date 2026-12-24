@@ -60,6 +60,24 @@ groups:
           summary: "Kaer 目标通知写入失败"
           description: "{{ $labels.instance }} 近期向客户端下行流写入目标通知失败，连接会被关闭并由客户端重连。"
 
+      - alert: KaerWatchRevocationsBurst
+        expr: increase(kaer_distribution_watches_revoked_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 在线 Watch 出现凭证吊销"
+          description: "{{ $labels.instance }} 最近 5 分钟有客户端连接因凭证被移除或授权范围变化而主动吊销；如果这是一次预期的令牌轮换可忽略，否则请立即检查凭证文件与轮换流程。"
+
+      - alert: KaerAuthReloadFailures
+        expr: increase(kaer_auth_reloads_failed_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 凭证文件热加载失败"
+          description: "{{ $labels.instance }} 近期热加载凭证文件失败，服务仍保留上一份有效授权快照；请检查 kaer.auth.file 的内容、权限与凭证冲突。"
+
       - alert: KaerSnapshotTargetMismatchBurst
         expr: increase(kaer_distribution_snapshot_target_mismatches_total[5m]) > 10
         for: 2m
@@ -117,6 +135,24 @@ groups:
         annotations:
           summary: "Kaer 跨机房复制持续失败"
           description: "{{ $labels.instance }} 最近 5 分钟副本同步失败超过 3 次，请检查主站连通性、复制凭证和数据库。"
+
+      - alert: KaerReplicationConsecutiveFailures
+        expr: kaer_replication_active == 1 and kaer_replication_consecutive_failures >= 3
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 跨机房复制连续失败"
+          description: "{{ $labels.instance }} 连续 3 轮以上副本同步失败，本地配置版本可能持续落后，请优先排查主站连通性与复制凭证。"
+
+      - alert: KaerReplicationLatestFailureUnrecovered
+        expr: kaer_replication_active == 1 and kaer_replication_last_failure_timestamp_seconds > 0 and kaer_replication_last_failure_timestamp_seconds > kaer_replication_last_sync_timestamp_seconds
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 跨机房复制最近一次事件为失败"
+          description: "{{ $labels.instance }} 最近一次复制失败时间晚于最近一次成功同步时间，且持续 2 分钟未恢复。"
 
       - alert: KaerReplicationLagHigh
         expr: kaer_replication_active == 1 and kaer_replication_lag > 100
