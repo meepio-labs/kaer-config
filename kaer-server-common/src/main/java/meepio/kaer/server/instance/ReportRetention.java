@@ -13,6 +13,8 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class ReportRetention {
+    /** 客户端心跳固定周期为 10 秒；活跃窗口至少保留 30 秒，才能容忍一次完整心跳丢失并留出调度余量。 */
+    static final int MIN_ACTIVE_SECONDS = 30;
     /** 允许的实例活跃窗口秒数，超过该窗口未上报即判定离线。 */
     final int activeSeconds;
     /** 实例报告保留天数，超过该期限且不再活跃的记录由清理任务回收。 */
@@ -20,11 +22,14 @@ public class ReportRetention {
     /** 执行过期实例报告清理的 MyBatis Mapper。 */
     private final InstanceMapper reports;
 
-    /** 校验活跃窗口必须小于保留期限，避免在线判定窗口与清理周期互相冲突。 */
+    /** 校验活跃窗口不低于心跳安全下限且小于保留期限，避免因心跳抖动误判离线或在线窗口与清理周期冲突。 */
     public ReportRetention(InstanceMapper reports,
             @Value("${kaer.instance-active-seconds:30}") int activeSeconds,
             @Value("${kaer.instance-retention-days:30}") int days) {
-        if (activeSeconds <= 0 || days <= 0 || days * 86400L <= activeSeconds)
+        if (activeSeconds < MIN_ACTIVE_SECONDS)
+            throw new IllegalArgumentException("kaer.instance-active-seconds must be at least " + MIN_ACTIVE_SECONDS
+                    + " seconds to tolerate a missed 10-second heartbeat");
+        if (days <= 0 || days * 86400L <= activeSeconds)
             throw new IllegalArgumentException("instance retention must exceed a positive activity window");
         this.activeSeconds = activeSeconds;
         this.days = days;

@@ -35,7 +35,7 @@
     WHERE scope=#{scope} AND name=#{dataSetId} AND ip=#{ip} AND online=false AND deleted=false</update>
   <insert id="log">INSERT INTO subscription_ip_event(scope,name,ip,event_type,reason) VALUES(#{scope},#{dataSetId},#{ip},#{type},#{reason})</insert>
   <select id="expired" resultType="map">SELECT scope AS SCOPE,name AS NAME,ip AS IP FROM subscription_ip WHERE online=true
-    AND seen &lt; TIMESTAMPADD(SECOND,-#{seconds},CURRENT_TIMESTAMP) ORDER BY seen LIMIT 500</select>
+    AND seen &lt; TIMESTAMPADD(SECOND,-#{seconds},CURRENT_TIMESTAMP) ORDER BY seen LIMIT #{limit}</select>
   <select id="countVisibleAddresses" resultType="long">
     SELECT COUNT(*) FROM subscription_ip WHERE scope=#{scope} AND name=#{dataSetId} AND deleted=false
   </select>

@@ -758,8 +758,8 @@
     {
       "id": 50,
       "type": "timeseries",
-      "title": "实例上报与持久化",
-      "description": "实例上报接收、持久化与队列拒绝情况。",
+      "title": "实例上报与离线扫描",
+      "description": "实例上报接收、持久化、队列拒绝及过期实例离线扫描情况。",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -821,6 +821,26 @@
           "refId": "E",
           "expr": "sum by (instance) (rate(kaer_instance_reports_queue_rejected_total{kaer_role=~\"$kaer_role\"}[1m]))",
           "legendFormat": "{{instance}} 队列拒绝/秒"
+        },
+        {
+          "refId": "F",
+          "expr": "sum by (instance) (rate(kaer_instance_presence_scan_batches_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 扫描批次/秒"
+        },
+        {
+          "refId": "G",
+          "expr": "sum by (instance) (rate(kaer_instance_presence_scan_offline_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 离线转换/秒"
+        },
+        {
+          "refId": "H",
+          "expr": "sum by (instance) (rate(kaer_instance_presence_scan_truncated_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 批次截断/秒"
+        },
+        {
+          "refId": "I",
+          "expr": "sum by (instance) (rate(kaer_instance_presence_scan_failures_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 扫描失败/秒"
         }
       ]
     },
