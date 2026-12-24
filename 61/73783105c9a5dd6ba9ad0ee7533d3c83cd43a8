@@ -1,0 +1,34 @@
+README.md
+  h_3407f4a8b1f0e2 392
+config/observability/alerts.yml
+  h_3407f4a8b1f0e2 119-136
+config/observability/grafana-dashboard.json
+  h_3407f4a8b1f0e2 869-888
+docs/架构设计.md
+  h_3407f4a8b1f0e2 430
+kaer-distributor/src/main/java/meepio/kaer/server/distribution/Distribution.java
+  h_3407f4a8b1f0e2 5,55-58,139-151,158-159,215-222,244,250,266-267,320-323,343,383-486,972-1012,1062-1073,1156,1160-1175,1178-1179,1274,1313-1318,1324-1369
+kaer-distributor/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 37-41
+kaer-server-common/src/main/java/meepio/kaer/server/instance/PresenceService.java
+  h_3407f4a8b1f0e2 39,41-63,65-66,68-206,249-250,252-253
+kaer-server-common/src/main/java/meepio/kaer/server/observability/KaerMetrics.java
+  h_3407f4a8b1f0e2 155-162,267-270,489-496
+kaer-server/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 34-38
+kaer-server/src/test/java/meepio/kaer/server/distribution/DistributionBackpressureTest.java
+  h_3407f4a8b1f0e2 15,129-134,138,142-167,605-828
+kaer-server/src/test/java/meepio/kaer/server/instance/PresenceDisconnectIntegrationTest.java
+  h_3407f4a8b1f0e2 8,128-183,200-204,209-210,212
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6173783105c9a5dd6ba9ad0ee7533d3c83cd43a8",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
