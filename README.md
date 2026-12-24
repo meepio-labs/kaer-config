@@ -19,6 +19,25 @@ java -jar kaer-server/target/kaer-server-0.1.0.jar
 
 管理令牌可授权一个或多个 `租户/应用/环境`，同一范围可配置多枚独立管理令牌，条目以逗号分隔。需要把控制台操作人写入发布记录时，可使用 `租户/应用/环境/操作人=令牌` 形式；同一范围多枚令牌分别配置展示名后，系统会按当前请求的工作空间选择对应操作人。发布命令支持基线修订检查、幂等、稳定分桶灰度、扩量、暂停、恢复和历史回滚。开启 `kaer.approval-required=true` 后，通过页面提交审批，另一枚同范围管理令牌查看内容并批准执行。此模式以凭据区分审批者；个人身份与企业目录集成见设计文档。
 
+## 凭证热加载与在线吊销
+
+管理端、客户端和复制凭证既可以继续通过 `kaer.admins`、`kaer.clients`、`kaer.peers` 内联配置，也可以放入独立的 Properties 文件并通过 `kaer.auth.file` 引用。配置了文件时，`kaer.auth.reload-ms`（默认 5000 毫秒）会定时检查文件变化，也可以通过重启或调用 `Access.reload()` 手动触发；设为 0 时只保留启动加载。文件中的完整键（`kaer.clients`）优先于短键（`clients`），值为空白时回退到内联配置。
+
+```properties
+# 凭证文件示例：权限建议限制为 600
+kaer.admins=local/demo/dev/ops=管理端令牌至少16位
+kaer.clients=local/demo/dev=客户端令牌至少16位
+kaer.peers=local/demo/dev=复制令牌至少16位
+```
+
+凭证轮换流程：
+
+1. 先为客户端增加新令牌并保留旧令牌，等待目标实例通过新令牌建连并确认生效。
+2. 从凭证文件删除旧令牌或修改其授权范围；分发节点会按连接建流时的令牌摘要匹配在线 Watch，立即以 `UNAUTHENTICATED` 关闭旧连接，并累计 `kaer.distribution.watches.revoked`。
+3. 客户端使用新令牌自动重连；控制面、分发面和一体化节点各自读取自己的 `kaer.auth.file`，拆分部署时需同步分发同一份文件或使用共享配置渠道。
+
+文件解析或校验失败时保留上一份有效快照，不会把在线服务切到半成品凭证；相同失败内容只累计一次 `kaer.auth.reloads.failed` 并记录日志，日志不包含令牌明文。管理员与复制令牌变化在请求鉴权时即生效，不主动断开客户端 Watch；客户端令牌被删除、或同一令牌的授权范围发生变化时才会触发在线吊销。凭证文件值仅在文件缺少条目或显式留空时回退内联配置，因此轮换以文件为准即可。
+
 ## 拆分服务启动（控制面 + 分发面）
 
 `kaer-server` 保留为一体化启动入口，适合本机单进程调试。生产或独立扩容时，可分别启动控制面和分发面：
@@ -28,7 +47,7 @@ java -jar kaer-server/target/kaer-server-0.1.0.jar
 | 控制面 | `meepio.kaer.control.KaerControlApplication` | `kaer-control/target/kaer-control-0.1.0-exec.jar` | HTTP `8080` | 管理 API、草稿审批、发布/回滚、复制与实例查询 |
 | 分发面 | `meepio.kaer.distributor.KaerDistributorApplication` | `kaer-distributor/target/kaer-distributor-0.1.0-exec.jar` | gRPC `9080`，HTTP `8081` | 客户端 `Watch` / `GetSnapshot`、目标缓存、实例上报与在线状态维护 |
 
-拆分部署时两个进程必须连接同一个 MySQL 库，并配置相同的 `kaer.admins` 与 `kaer.clients` 凭证。两个进程各自暴露 `GET /internal/metrics`，控制面默认在 `8080`，分发面默认在 `8081`，采集器需要分别抓取。两个进程同时提供 `/internal/health/live` 与 `/internal/health/ready` 健康检查，仓库 `config/observability` 目录提供 Prometheus 抓取配置、告警规则和 Grafana 大盘示例。`kaer-console` 仍只反向代理控制面的 `8080`，客户端仍直连分发面的 `9080`（或后续注册中心发现返回的地址）。
+拆分部署时两个进程必须连接同一个 MySQL 库，并配置相同的 `kaer.admins`、`kaer.clients` 与复制凭证；推荐统一指向同一份 `kaer.auth.file` 便于轮换。两个进程各自暴露 `GET /internal/metrics`，控制面默认在 `8080`，分发面默认在 `8081`，采集器需要分别抓取。两个进程同时提供 `/internal/health/live` 与 `/internal/health/ready` 健康检查，仓库 `config/observability` 目录提供 Prometheus 抓取配置、告警规则和 Grafana 大盘示例。`kaer-console` 仍只反向代理控制面的 `8080`，客户端仍直连分发面的 `9080`（或后续注册中心发现返回的地址）。
 
 本机 H2 文件模式只建议用于一体化 `kaer-server`，不要让控制面和分发面两个进程同时打开同一个 H2 文件。两个独立进程各自启动示例如下：
 
@@ -68,7 +87,7 @@ java -jar kaer-distributor/target/kaer-distributor-0.1.0-exec.jar --spring.profi
 仓库 `config/observability` 提供可直接改造的采集模板：
 
 - `prometheus.yml`：分别抓取控制面与分发面，并加载告警规则。
-- `alerts.yml`：节点不可达、分发轮询过期或失败、队列积压、目标通知失败、实例上报持久化失败、复制落后、JVM 堆与 HikariCP 连接池告警示例。
+- `alerts.yml`：节点不可达、分发轮询过期或失败、队列积压、目标通知失败、凭证吊销突增、凭证热加载失败、实例上报持久化失败、跨机房复制落后与连续失败、JVM 堆与 HikariCP 连接池告警示例。
 - `grafana-dashboard.json`：覆盖连接与订阅、分发队列、轮询与快照耗时、压缩、缓存、实例上报、复制、连接池与 JVM 的 Grafana 大盘。
 - `README.md`：令牌文件、抓取地址与容器探针配置说明。
 

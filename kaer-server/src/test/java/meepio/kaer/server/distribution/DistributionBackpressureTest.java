@@ -74,8 +74,10 @@ public class DistributionBackpressureTest {
         method.setAccessible(true);
         AtomicReference<StreamObserver<Wire.ClientReport>> result = new AtomicReference<>();
         AtomicReference<Throwable> error = new AtomicReference<>();
-        Context.current().withValues(contextKey("SCOPE"), SCOPE, contextKey("INSTANCE"), instance,
-                contextKey("CLIENT_IP"), clientIp).run(() -> {
+        Context.current().withValue(contextKey("SCOPE"), SCOPE)
+                .withValue(contextKey("INSTANCE"), instance)
+                .withValue(contextKey("CLIENT_IP"), clientIp)
+                .withValue(contextKey("CREDENTIAL_DIGEST"), "test-digest").run(() -> {
             try {
                 result.set((StreamObserver<Wire.ClientReport>) method.invoke(distribution, out));
             } catch (Throwable failure) {

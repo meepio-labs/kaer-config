@@ -23,14 +23,16 @@
 | kaer.health.replication-max-stale-ms | 30000 | 副本节点最近一次成功复制的最大允许间隔 |
 | kaer.metrics.enabled | true | 关闭后指标端点返回 404 |
 | kaer.metrics.require-auth | true | 仅在受控内网或采集器无法携带凭证时关闭 |
+| kaer.auth.file | 空 | 可选的凭证 Properties 文件；配置后与内联凭证共同构成授权快照，文件缺失或非法会阻止启动 |
+| kaer.auth.reload-ms | 5000 | 凭证文件热加载检查间隔；设为 0 时仅在启动或手动调用 `Access.reload()` 时加载 |
 
 > server.address 默认是 127.0.0.1。若 Prometheus 从其它主机抓取，需要把节点 HTTP 地址配置为可访问的网卡地址或使用 sidecar/端口转发，并同时评估管理端口的访问控制。
 
 ## 文件说明
 
 - prometheus.yml：分别抓取控制面（默认 8080）与分发面（默认 8081）的 /internal/metrics，并加载 alerts.yml。
-- alerts.yml：节点不可达、分发轮询过期/失败、队列积压、目标通知失败、实例报告持久化失败、跨机房复制落后、JVM 堆与 HikariCP 连接池告警示例。
-- grafana-dashboard.json：Grafana 大盘，覆盖连接与订阅、分发队列、轮询/快照耗时、压缩、缓存、实例上报、复制、HikariCP 与 JVM 指标。
+- alerts.yml：节点不可达、分发轮询过期/失败、队列积压、目标通知失败、凭证吊销突增、凭证热加载失败、实例报告持久化失败、跨机房复制落后与连续失败、JVM 堆与 HikariCP 连接池告警示例。
+- grafana-dashboard.json：Grafana 大盘，覆盖连接与订阅（含吊销速率）、分发队列、轮询/快照耗时（含凭证热加载失败）、压缩、缓存、实例上报、复制（含连续失败）、HikariCP 与 JVM 指标。
 
 ## 使用步骤
 
@@ -51,3 +53,5 @@
 - 分发与复制鲜度告警分别依据最近一次成功轮询/同步时间戳，默认阈值 30 秒/60 秒，与节点健康检查的 kaer.health.*-max-stale-ms 可独立调整。
 - 队列积压、失败计数等阈值是示例值，生产上线前请结合在线连接规模、发布频率和压测结果校准。
 - JVM 堆使用率、HikariCP 等待连接与连接超时告警依赖本批次新增的运行时指标和连接池指标。
+- 凭证吊销告警依据 `kaer_distribution_watches_revoked_total` 突增，适合发现误删令牌或批量强制下线；凭证热加载失败告警依据 `kaer_auth_reloads_failed_total`，失败期间服务会保留上一份有效凭证快照，但需要尽快修复文件内容或权限。
+- 跨机房复制连续失败告警同时参考 `kaer_replication_consecutive_failures` 与 `kaer_replication_last_failure_timestamp_seconds`，前者反映连续失败轮次，后者避免长期失败后计数波动被漏判。
