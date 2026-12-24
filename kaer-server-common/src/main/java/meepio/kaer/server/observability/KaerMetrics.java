@@ -172,6 +172,12 @@ public class KaerMetrics {
     private final Counter eventSyncReceived;
     /** 本节点收到并成功唤醒本地订阅的分发事件数。 */
     private final Counter eventSyncApplied;
+    /** 本节点因事件标识重复而未再次唤醒订阅的事件数。 */
+    private final Counter eventSyncDuplicate;
+    /** 跨节点分发事件超过可投递年龄后被丢弃的次数。 */
+    private final Counter eventSyncExpired;
+    /** 因丢事件、队列满或投递耗尽而生成的重同步提示次数。 */
+    private final Counter eventSyncResync;
     /** 同一 IP 在续期节流窗口内已刷新，本次心跳跳过 subscription_ip 写入的次数。 */
     private final Counter presenceTouchesSkipped;
     /** 过期实例离线扫描执行的非空批次数。 */
@@ -304,6 +310,9 @@ public class KaerMetrics {
         eventSyncFailed = counter(registry, "kaer.distribution.event.sync.failed", "跨节点分发事件投递到对端节点失败次数");
         eventSyncReceived = counter(registry, "kaer.distribution.event.sync.received", "本节点接收到的跨节点分发事件数");
         eventSyncApplied = counter(registry, "kaer.distribution.event.sync.applied", "本节点收到并成功唤醒本地订阅的分发事件数");
+        eventSyncDuplicate = counter(registry, "kaer.distribution.event.sync.duplicate", "本节点因事件标识重复而跳过的跨节点分发事件数");
+        eventSyncExpired = counter(registry, "kaer.distribution.event.sync.expired", "跨节点分发事件超过可投递年龄后被丢弃的次数");
+        eventSyncResync = counter(registry, "kaer.distribution.event.sync.resync", "跨节点分发事件通道生成重同步提示的次数");
         presenceTouchesSkipped = counter(registry, "kaer.instance.presence.touches.skipped", "续期节流窗口内跳过 subscription_ip 写入的心跳次数");
         instanceScanBatches = counter(registry, "kaer.instance.presence.scan.batches", "过期实例离线扫描执行的非空批次数");
         instanceScanOffline = counter(registry, "kaer.instance.presence.scan.offline", "过期实例离线扫描成功置为离线的地址数");
@@ -543,6 +552,8 @@ public class KaerMetrics {
     public void eventSyncPublished() { eventSyncPublished.increment(); }
     /** 跨节点分发事件投递任务被拒绝，后续由数据库轮询兜底。 */
     public void eventSyncDropped() { eventSyncDropped.increment(); }
+    /** 跨节点分发事件批量丢弃。 */
+    public void eventSyncDropped(int count) { if (count > 0) eventSyncDropped.increment(count); }
     /** 跨节点分发事件成功投递到一个对端节点。 */
     public void eventSyncDelivered() { eventSyncDelivered.increment(); }
     /** 跨节点分发事件投递到一个对端节点失败。 */
@@ -551,6 +562,12 @@ public class KaerMetrics {
     public void eventSyncReceived() { eventSyncReceived.increment(); }
     /** 本节点收到并成功唤醒本地订阅。 */
     public void eventSyncApplied() { eventSyncApplied.increment(); }
+    /** 本节点收到重复事件并跳过总线发布。 */
+    public void eventSyncDuplicate() { eventSyncDuplicate.increment(); }
+    /** 跨节点分发事件因超过可投递年龄被丢弃。 */
+    public void eventSyncExpired() { eventSyncExpired.increment(); }
+    /** 对端事件通道生成一次重同步提示。 */
+    public void eventSyncResync() { eventSyncResync.increment(); }
     /** 共享 IP 的在线地址仍在续期窗口内，本次心跳未重复写 subscription_ip。 */
     public void presenceTouchSkipped() { presenceTouchesSkipped.increment(); }
     /** 过期实例离线扫描完成一个非空批次。 */

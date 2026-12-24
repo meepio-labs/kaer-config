@@ -103,7 +103,7 @@ groups:
           severity: warning
         annotations:
           summary: "Kaer 跨节点事件同步投递失败"
-          description: "{{ $labels.instance }} 近期向其它分发节点推送变更事件失败；事件只用于提前唤醒，正确性仍由数据库增量轮询和全量核对兜底，请检查对端地址、令牌与网络。"
+          description: "{{ $labels.instance }} 近期向其它分发节点推送变更事件重试后仍失败；事件只用于提前唤醒，正确性仍由数据库增量轮询和全量核对兜底，请检查对端地址、令牌、网络以及事件过期与重同步指标。"
 
       - alert: KaerDistributionEventSyncDropped
         expr: increase(kaer_distribution_event_sync_dropped_total[5m]) > 0
@@ -112,7 +112,25 @@ groups:
           severity: warning
         annotations:
           summary: "Kaer 跨节点事件同步队列丢弃事件"
-          description: "{{ $labels.instance }} 跨节点事件投递队列已满或正在停机，事件被丢弃后会退回数据库轮询节奏；请评估事件同步线程数、队列容量与对端响应延迟。"
+          description: "{{ $labels.instance }} 跨节点事件投递队列已满或正在停机，事件被丢弃后会退回数据库轮询节奏并触发重同步提示；请评估事件同步线程数、队列容量与对端响应延迟。"
+
+      - alert: KaerDistributionEventSyncExpired
+        expr: increase(kaer_distribution_event_sync_expired_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 跨节点事件同步事件过期"
+          description: "{{ $labels.instance }} 跨节点事件在队列中等待超过 TTL 后被丢弃；请检查对端可用性、网络延迟、投递线程与队列容量，正确性由数据库轮询与重同步兜底。"
+
+      - alert: KaerDistributionEventSyncResync
+        expr: increase(kaer_distribution_event_sync_resync_total[5m]) > 5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 跨节点事件同步频繁触发重同步"
+          description: "{{ $labels.instance }} 近期因事件过期、队列满或重试耗尽多次生成重同步提示，对端将全量失效计划缓存并唤醒订阅；请排查事件投递链路，正确性由数据库轮询兜底。"
 
   - name: kaer-instance-reports
     rules:

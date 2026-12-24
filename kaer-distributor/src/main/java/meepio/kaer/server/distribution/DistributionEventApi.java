@@ -2,12 +2,11 @@ package meepio.kaer.server.distribution;
 
 import meepio.kaer.server.event.DistributionChangeBus;
 import meepio.kaer.server.event.DistributionChangeEvent;
+import meepio.kaer.server.event.DistributionEventAck;
 import meepio.kaer.server.event.DistributionEventSync;
 import meepio.kaer.server.observability.KaerMetrics;
 import meepio.kaer.server.support.RequestValidation;
 
-import java.util.Collections;
-import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -38,9 +37,9 @@ public class DistributionEventApi {
         this.metrics = metrics;
     }
 
-    /** 接收对端分发节点推送的变更事件，成功时返回 200 与 accepted=true。 */
+    /** 接收对端分发节点推送的变更事件，成功时返回 200 与显式确认；重复事件不再次发布本机总线。 */
     @PostMapping(DistributionEventSync.EVENT_PATH)
-    public Map<String, Object> receive(
+    public DistributionEventAck receive(
             @RequestHeader(value = DistributionEventSync.TOKEN_HEADER, required = false) String token,
             @RequestBody(required = false) DistributionChangeEvent event) {
         if (!sync.enabled()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
@@ -52,8 +51,14 @@ public class DistributionEventApi {
         if (!"*".equals(event.dataSetId)) RequestValidation.name(event.dataSetId);
         RequestValidation.check(event.revision >= 0, "invalid revision");
         RequestValidation.check(event.source == null || event.source.length() <= 128, "invalid source");
+        RequestValidation.check(event.eventId == null || event.eventId.length() <= 128, "invalid eventId");
         metrics.eventSyncReceived();
-        bus.publish(event);
-        return Collections.singletonMap("accepted", true);
+        boolean duplicate = sync.isDuplicate(event);
+        if (duplicate) {
+            metrics.eventSyncDuplicate();
+        } else {
+            bus.publish(event);
+        }
+        return new DistributionEventAck(true, duplicate, event.eventId);
     }
 }
