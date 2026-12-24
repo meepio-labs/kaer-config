@@ -281,6 +281,37 @@ public class DistributionBackpressureTest {
         }
     }
 
+    /** 分发队列有余量时，单轮轮询应按剩余容量加速消化重试队列，不再固定停留在 retry-batch-size。 */
+    @Test public void retryBatchExpandsToAvailableDispatchCapacity() throws Exception {
+        String token = UUID.randomUUID().toString();
+        try (ConfigurableApplicationContext ctx = startContext(token,
+                "--kaer.distribution.retry-batch-size=1",
+                "--kaer.distribution.dispatch-queue=16")) {
+            ReleaseService releases = ctx.getBean(ReleaseService.class);
+            Distribution distribution = ctx.getBean(Distribution.class);
+            MeterRegistry registry = ctx.getBean(MeterRegistry.class);
+            publish(releases, "shared");
+            poll(distribution);
+
+            List<ControlledObserver> observers = new ArrayList<>();
+            for (int i = 0; i < 3; i++) {
+                ControlledObserver observer = new ControlledObserver(false);
+                String instance = "instance-retry-" + i;
+                observers.add(observer);
+                StreamObserver<Wire.ClientReport> upstream =
+                        openWatch(distribution, instance, "127.0.0.1", observer);
+                subscribe(upstream, instance, "shared");
+            }
+            waitUntil(() -> Math.abs(registry.get("kaer.distribution.retry.queue").gauge().value() - 3.0) < 0.001);
+            for (ControlledObserver observer : observers) observer.ready = true;
+
+            // 只触发一轮轮询；按默认容量应一次放行 3 条连接，旧实现固定 retry-batch-size=1 只会放行一条。
+            poll(distribution);
+            waitUntil(() -> observers.stream().allMatch(observer -> observer.sent.size() == 1));
+            assertEquals(0.0, registry.get("kaer.distribution.retry.queue").gauge().value(), 0.001);
+        }
+    }
+
     /** 下行写入抛出异常时必须移除订阅连接并记录失败，防止向已损坏流继续发送。 */
     @Test public void writeFailureRemovesWatchAndCountsFailure() throws Exception {
         String token = UUID.randomUUID().toString();

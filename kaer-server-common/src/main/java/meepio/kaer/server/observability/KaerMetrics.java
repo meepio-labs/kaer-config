@@ -355,7 +355,7 @@ public class KaerMetrics {
                 .baseUnit("bytes")
                 .register(registry);
         notificationJitter = DistributionSummary.builder("kaer.distribution.notification.jitter")
-                .description("变更通知随机延迟毫秒数")
+                .description("变更通知随机抖动桶对应的估算延迟毫秒数")
                 .baseUnit("milliseconds")
                 .register(registry);
 
