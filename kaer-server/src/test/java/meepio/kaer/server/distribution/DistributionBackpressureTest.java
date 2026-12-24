@@ -501,6 +501,33 @@ public class DistributionBackpressureTest {
         }
     }
 
+    /** 长时间无有效上报的 Watch 应被服务端主动关闭，并同步释放连接索引和在线指标。 */
+    @Test public void idleWatchIsClosedAndReleasesIndexes() throws Exception {
+        String token = UUID.randomUUID().toString();
+        try (ConfigurableApplicationContext ctx = startContext(token,
+                "--kaer.distribution.watch-idle-ms=100",
+                "--kaer.distribution.watch-idle-sweep-ms=20")) {
+            Distribution distribution = ctx.getBean(Distribution.class);
+            MeterRegistry registry = ctx.getBean(MeterRegistry.class);
+
+            ControlledObserver observer = new ControlledObserver(true);
+            String instance = "instance-idle";
+            StreamObserver<Wire.ClientReport> upstream = openWatch(distribution, instance, "127.0.0.4", observer);
+            assertEquals(1, watches(distribution).size());
+            assertEquals(1.0, registry.get("kaer.distribution.active.watches").gauge().value(), 0.0);
+
+            waitUntil(() -> registry.get("kaer.distribution.watches.idle.closed").counter().count() >= 1.0);
+            waitUntil(() -> observer.error.get() != null);
+            assertTrue(observer.error.get() instanceof StatusRuntimeException);
+            assertEquals(Status.Code.DEADLINE_EXCEEDED,
+                    ((StatusRuntimeException) observer.error.get()).getStatus().getCode());
+            assertTrue(watches(distribution).isEmpty());
+            assertEquals(1.0, registry.get("kaer.distribution.watches.idle.closed").counter().count(), 0.0);
+            assertEquals(0.0, registry.get("kaer.distribution.active.watches").gauge().value(), 0.0);
+            upstream.onCompleted();
+        }
+    }
+
     /** 轮询等待条件成立，统一使用五秒上限避免故障测试永久挂起。 */
     private static void waitUntil(BooleanSupplier condition) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);

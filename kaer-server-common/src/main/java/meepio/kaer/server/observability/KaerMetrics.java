@@ -74,6 +74,8 @@ public class KaerMetrics {
     private final Counter watchesClosed;
     /** 因客户端凭证被吊销而强制断开的 Watch 连接累计次数。 */
     private final Counter watchesRevoked;
+    /** 因客户端长时间未上报心跳而被服务端主动关闭的 Watch 连接累计次数。 */
+    private final Counter watchesIdleClosed;
     /** 新增配置集订阅的累计次数。 */
     private final Counter subscriptionsAdded;
     /** 移除配置集订阅的累计次数。 */
@@ -197,6 +199,7 @@ public class KaerMetrics {
         watchesOpened = counter(registry, "kaer.distribution.watches.opened", "累计建立的 Watch 连接数");
         watchesClosed = counter(registry, "kaer.distribution.watches.closed", "累计关闭的 Watch 连接数");
         watchesRevoked = counter(registry, "kaer.distribution.watches.revoked", "因客户端凭证吊销而强制关闭的 Watch 连接数");
+        watchesIdleClosed = counter(registry, "kaer.distribution.watches.idle.closed", "因客户端长时间未上报心跳而主动关闭的 Watch 连接数");
         subscriptionsAdded = counter(registry, "kaer.distribution.subscriptions.added", "累计新增的配置集订阅数");
         subscriptionsRemoved = counter(registry, "kaer.distribution.subscriptions.removed", "累计移除的配置集订阅数");
         targetsSent = counter(registry, "kaer.distribution.targets.sent", "累计成功下发的目标通知数");
@@ -305,6 +308,8 @@ public class KaerMetrics {
     }
     /** 客户端凭证被吊销导致连接强制关闭时累计计数；在线连接数由 watchClosed 扣减。 */
     public void watchRevoked() { watchesRevoked.increment(); }
+    /** 因客户端长时间未上报心跳导致连接被主动关闭时累计计数；在线连接数由 watchClosed 扣减。 */
+    public void watchIdleClosed() { watchesIdleClosed.increment(); }
     /** 订阅新增时同步累计总数和当前在线订阅数。 */
     public void subscriptionsAdded(int count) {
         if (count <= 0) return;
