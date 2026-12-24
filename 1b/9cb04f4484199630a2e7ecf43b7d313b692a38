@@ -1,0 +1,18 @@
+README.md
+  h_3407f4a8b1f0e2 290
+docs/架构设计.md
+  h_3407f4a8b1f0e2 410
+kaer-client/src/main/java/meepio/kaer/client/KaerClient.java
+  h_3407f4a8b1f0e2 22-24,41-44,327-332,336-380,965
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1b9cb04f4484199630a2e7ecf43b7d313b692a38",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
