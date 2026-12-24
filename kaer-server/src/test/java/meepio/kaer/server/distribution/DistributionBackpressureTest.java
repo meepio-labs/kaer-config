@@ -426,6 +426,81 @@ public class DistributionBackpressureTest {
         }
     }
 
+    /** 报告落库失败后应保留失败报告并自动退避重试，无需等待客户端再发一份新心跳报告。 */
+    @Test public void instanceReportPersistFailureRetriesAutomaticallyWithoutNewReport() throws Exception {
+        String token = UUID.randomUUID().toString();
+        try (ConfigurableApplicationContext ctx = startContext(token,
+                "--kaer.distribution.report-retry-base-ms=30",
+                "--kaer.distribution.report-retry-max-ms=60")) {
+            ReleaseService releases = ctx.getBean(ReleaseService.class);
+            Distribution distribution = ctx.getBean(Distribution.class);
+            MeterRegistry registry = ctx.getBean(MeterRegistry.class);
+            JdbcTemplate db = ctx.getBean(JdbcTemplate.class);
+            publish(releases, "report-retry");
+            poll(distribution);
+
+            ControlledObserver observer = new ControlledObserver(true);
+            String instance = "instance-report-retry";
+            StreamObserver<Wire.ClientReport> upstream = openWatch(distribution, instance, "127.0.0.2", observer);
+            subscribe(upstream, instance, "report-retry");
+            waitUntil(() -> db.queryForObject("SELECT COUNT(*) FROM instance_report WHERE instance=?",
+                    Integer.class, instance) == 1);
+
+            renameTable(db, "instance_report", "instance_report_offline");
+            double persistFailures = registry.get("kaer.instance.reports.persist.failures").counter().count();
+            report(upstream, instance, 2, "report-retry", 1);
+            waitUntil(() -> registry.get("kaer.instance.reports.persist.failures").counter().count()
+                    >= persistFailures + 1.0);
+
+            // 恢复数据库后不再发送新报告，只依靠服务端保存的失败报告和退避重试完成落库。
+            renameTable(db, "instance_report_offline", "instance_report");
+            waitUntil(() -> db.queryForObject(
+                    "SELECT seq FROM instance_report WHERE instance=? AND name='report-retry'",
+                    Long.class, instance) == 2L);
+            assertEquals(Long.valueOf(1L), db.queryForObject(
+                    "SELECT applied FROM instance_report WHERE instance=? AND name='report-retry'",
+                    Long.class, instance));
+            assertEquals(1.0, registry.get("kaer.distribution.active.watches").gauge().value(), 0.0);
+            assertTrue(observer.error.get() == null);
+        }
+    }
+
+    /** 连接关闭后应丢弃待重试报告，即使数据库恢复也不能由旧连接继续写入。 */
+    @Test public void closeDiscardsPendingReportRetry() throws Exception {
+        String token = UUID.randomUUID().toString();
+        try (ConfigurableApplicationContext ctx = startContext(token,
+                "--kaer.distribution.report-retry-base-ms=30",
+                "--kaer.distribution.report-retry-max-ms=60")) {
+            ReleaseService releases = ctx.getBean(ReleaseService.class);
+            Distribution distribution = ctx.getBean(Distribution.class);
+            MeterRegistry registry = ctx.getBean(MeterRegistry.class);
+            JdbcTemplate db = ctx.getBean(JdbcTemplate.class);
+            publish(releases, "report-close");
+            poll(distribution);
+
+            ControlledObserver observer = new ControlledObserver(true);
+            String instance = "instance-report-close";
+            StreamObserver<Wire.ClientReport> upstream = openWatch(distribution, instance, "127.0.0.3", observer);
+            subscribe(upstream, instance, "report-close");
+            waitUntil(() -> db.queryForObject("SELECT COUNT(*) FROM instance_report WHERE instance=?",
+                    Integer.class, instance) == 1);
+
+            renameTable(db, "instance_report", "instance_report_offline");
+            double persistFailures = registry.get("kaer.instance.reports.persist.failures").counter().count();
+            report(upstream, instance, 2, "report-close", 1);
+            waitUntil(() -> registry.get("kaer.instance.reports.persist.failures").counter().count()
+                    >= persistFailures + 1.0);
+
+            upstream.onCompleted();
+            renameTable(db, "instance_report_offline", "instance_report");
+            Thread.sleep(250L);
+            assertEquals(Long.valueOf(1L), db.queryForObject(
+                    "SELECT seq FROM instance_report WHERE instance=? AND name='report-close'",
+                    Long.class, instance));
+            assertEquals(0.0, registry.get("kaer.distribution.active.watches").gauge().value(), 0.0);
+        }
+    }
+
     /** 轮询等待条件成立，统一使用五秒上限避免故障测试永久挂起。 */
     private static void waitUntil(BooleanSupplier condition) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
