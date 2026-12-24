@@ -28,7 +28,8 @@ public interface PresenceMapper {
     /** Only an offline address may be hidden. The conditional update serializes with heartbeats. */
     int markDeleted(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("ip") String ip);
     void log(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("ip") String ip, @Param("type") String type, @Param("reason") String reason);
-    List<Map<String,String>> expired(@Param("seconds") int seconds);
+    /** 按最旧 seen 顺序查询超出活跃窗口的在线地址，单次最多返回 limit 行。 */
+    List<Map<String,String>> expired(@Param("seconds") int seconds, @Param("limit") int limit);
     long countVisibleAddresses(@Param("scope") String scope, @Param("dataSetId") String dataSetId);
     List<Map<String,Object>> addresses(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("deleted") boolean deleted, @Param("offset") long offset, @Param("limit") int limit);
     List<Map<String,Object>> connectionEvents(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("ip") String ip,

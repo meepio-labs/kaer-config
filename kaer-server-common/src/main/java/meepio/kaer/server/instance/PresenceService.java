@@ -108,9 +108,11 @@ public class PresenceService {
         return true;
     }
 
-    /** 条件更新成功的节点负责写下线日志，其他扫描节点无需重复记录。 */
+    /** 条件更新成功的节点负责写下线日志，其他扫描节点无需重复记录。返回是否真正完成了在线到离线的状态转换。 */
     @Transactional
-    public void expire(String scope,String dataSetId,String ip) {
-        if (ips.expire(scope,dataSetId,ip,retention.activeSeconds())>0) ips.log(scope,dataSetId,ip,"OFFLINE","TIMEOUT");
+    public boolean expire(String scope,String dataSetId,String ip) {
+        if (ips.expire(scope,dataSetId,ip,retention.activeSeconds())<=0) return false;
+        ips.log(scope,dataSetId,ip,"OFFLINE","TIMEOUT");
+        return true;
     }
 }
