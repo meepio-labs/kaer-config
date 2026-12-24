@@ -365,6 +365,44 @@ public class ReleaseIntegrationTest {
         }
     }
 
+    /** 变更驱动的下行通知会在进入分发线程池前增加随机抖动，避免海量连接同一时刻被唤醒。 */
+    @Test public void changeNotificationsUseJitterBeforeDispatch() throws Exception {
+        Path cache = Files.createTempDirectory("kaer-jitter-notify-");
+        SpringApplication app = new SpringApplication(KaerServer.class);
+        app.setWebApplicationType(WebApplicationType.NONE);
+        try (ConfigurableApplicationContext ctx = app.run(
+                "--kaer.release.local-only=true",
+                "--kaer.grpc.port=0",
+                "--kaer.distribution.poll-ms=600000",
+                "--kaer.distribution.notify-jitter-ms=60",
+                "--kaer.clients=" + SCOPE + "=" + TOKEN,
+                "--kaer.admins=" + SCOPE + "=" + UUID.randomUUID(),
+                "--spring.datasource.url=jdbc:h2:mem:" + UUID.randomUUID())) {
+            ReleaseService releases = ctx.getBean(ReleaseService.class);
+            Distribution distribution = ctx.getBean(Distribution.class);
+            String dataSetId = "jittered";
+            releases.change(SCOPE, dataSetId, publish(0, "1"));
+            String address = "127.0.0.1:" + distribution.listeningPort();
+            io.micrometer.prometheus.PrometheusMeterRegistry registry =
+                    ctx.getBean(io.micrometer.prometheus.PrometheusMeterRegistry.class);
+            try (KaerClient client = new KaerClient(new DirectEndpoints(address), TOKEN, "jitter-prod", false, cache)) {
+                client.subscribe(dataSetId);
+                client.start(5000, 0);
+                KaerConfig config = client.getConfig(dataSetId);
+                await(() -> config.health().installedVersion == 1 && config.health().isHealthy());
+                double jitteredBefore = registry.get("kaer.distribution.notifications.jittered").counter().count();
+
+                releases.change(SCOPE, dataSetId, publish(1, "2"));
+                pollDistribution(distribution);
+
+                await(() -> config.health().installedVersion == 2 && config.health().isHealthy());
+                assertTrue(registry.get("kaer.distribution.notifications.jittered").counter().count() > jitteredBefore);
+                assertTrue(registry.get("kaer.distribution.notification.jitter").summary().totalAmount() > 0.0);
+                assertEquals("2", config.getString("timeout", null));
+            }
+        }
+    }
+
     /** 全量核对队列按配置集订阅键排队，同一配置集下多个连接只占一个队列项。 */
     @Test public void reconcileQueueTracksDataSetSubscriptions() throws Exception {
         SpringApplication app = new SpringApplication(KaerServer.class);

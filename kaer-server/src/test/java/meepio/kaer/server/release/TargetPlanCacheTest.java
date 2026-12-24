@@ -7,6 +7,11 @@ import meepio.kaer.storage.model.TargetPlanRow;
 
 import java.lang.reflect.Proxy;
 import java.util.Collections;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Test;
@@ -105,6 +110,81 @@ public class TargetPlanCacheTest {
         fixture.row.set(null);
         assertNull(cache.get("a/orders/prod", "missing"));
         assertNull(cache.get("a/orders/prod", "missing"));
+        assertEquals(2, fixture.planCalls.get());
+    }
+
+    /** 同一配置集并发未命中时只执行一次数据库加载，其余线程复用首次加载结果。 */
+    @Test public void concurrentMissesShareSingleDatabaseLoad() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        TargetPlanRow row = configRow();
+        ReleaseMapper blockingMapper = (ReleaseMapper) Proxy.newProxyInstance(
+                ReleaseMapper.class.getClassLoader(),
+                new Class<?>[]{ReleaseMapper.class},
+                (proxy, method, args) -> {
+                    if ("targetPlan".equals(method.getName())) {
+                        calls.incrementAndGet();
+                        entered.countDown();
+                        release.await(5, TimeUnit.SECONDS);
+                        return row;
+                    }
+                    if ("grayIps".equals(method.getName())) return Collections.emptyList();
+                    return defaultValue(method.getReturnType());
+                });
+        TargetPlanCache cache = new TargetPlanCache(blockingMapper, new KaerMetrics(new SimpleMeterRegistry()));
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<TargetPlan> first = pool.submit(() -> cache.get("a/orders/prod", "orders"));
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            Future<TargetPlan> second = pool.submit(() -> cache.get("a/orders/prod", "orders"));
+            // 给第二个线程时间进入同一个 key 的等待队列，再释放首个数据库加载。
+            Thread.sleep(100L);
+            release.countDown();
+            assertSame(first.get(5, TimeUnit.SECONDS), second.get(5, TimeUnit.SECONDS));
+            assertEquals(1, calls.get());
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    /** 空计划同样使用 Caffeine 缓存，主动失效后应重新查询数据库并拿到新计划。 */
+    @Test public void emptyPlanIsReloadedAfterInvalidation() {
+        Fixture fixture = new Fixture();
+        TargetPlanCache cache = new TargetPlanCache(mapper(fixture), new KaerMetrics(new SimpleMeterRegistry()));
+        assertNull(cache.get("a/orders/prod", "orders"));
+        assertNull(cache.get("a/orders/prod", "orders"));
+        assertEquals(1, fixture.planCalls.get());
+
+        fixture.row.set(configRow());
+        cache.invalidate("a/orders/prod", "orders");
+        assertNotNull(cache.get("a/orders/prod", "orders"));
+        assertEquals(2, fixture.planCalls.get());
+    }
+
+    /** 计划缓存超过配置的最大条目数后会自动淘汰，避免配置集持续增长导致本地堆内存失控。 */
+    @Test public void cacheHonorsMaximumEntryBound() {
+        Fixture fixture = new Fixture();
+        fixture.row.set(configRow());
+        TargetPlanCache cache = new TargetPlanCache(mapper(fixture), new KaerMetrics(new SimpleMeterRegistry()));
+        cache.maxEntries = 2;
+        cache.get("a/orders/prod", "first");
+        cache.get("a/orders/prod", "second");
+        cache.get("a/orders/prod", "third");
+        assertTrue(cache.size() <= 2);
+    }
+
+    /** 计划缓存超过 TTL 后自动过期，下一次读取会重新回源数据库。 */
+    @Test public void cacheHonorsTtl() throws Exception {
+        Fixture fixture = new Fixture();
+        fixture.row.set(configRow());
+        TargetPlanCache cache = new TargetPlanCache(mapper(fixture), new KaerMetrics(new SimpleMeterRegistry()));
+        cache.ttlMillis = 30L;
+        assertNotNull(cache.get("a/orders/prod", "orders"));
+        assertEquals(1, fixture.planCalls.get());
+        Thread.sleep(120L);
+        assertNotNull(cache.get("a/orders/prod", "orders"));
         assertEquals(2, fixture.planCalls.get());
     }
 }

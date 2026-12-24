@@ -67,6 +67,8 @@ public class KaerMetrics {
     private final Counter targetSendFailures;
     /** 分发队列已满导致本轮唤醒被拒绝的次数。 */
     private final Counter dispatchRejected;
+    /** 变更驱动的连接唤醒经过随机抖动延迟的次数。 */
+    private final Counter notificationsJittered;
     /** 分发轮询总次数。 */
     private final Counter pollRuns;
     /** 分发轮询发生异常的轮次。 */
@@ -158,6 +160,8 @@ public class KaerMetrics {
     private final Timer replicationSyncTimer;
     /** GetSnapshot 返回的配置内容字节数分布。 */
     private final DistributionSummary snapshotBytes;
+    /** 变更通知实际随机延迟毫秒数分布。 */
+    private final DistributionSummary notificationJitter;
 
     /** 注册全部指标，并绑定需要通过原子值实时读取的仪表。 */
     public KaerMetrics(MeterRegistry registry) {
@@ -169,6 +173,7 @@ public class KaerMetrics {
         targetSendsDeferred = counter(registry, "kaer.distribution.targets.deferred", "下行流不可写时延迟发送的次数");
         targetSendFailures = counter(registry, "kaer.distribution.targets.failed", "目标通知写入失败的次数");
         dispatchRejected = counter(registry, "kaer.distribution.dispatch.rejected", "分发队列满时拒绝唤醒的次数");
+        notificationsJittered = counter(registry, "kaer.distribution.notifications.jittered", "变更通知经过随机抖动延迟的次数");
         pollRuns = counter(registry, "kaer.distribution.poll.runs", "分发轮询执行次数");
         pollFailures = counter(registry, "kaer.distribution.poll.failures", "分发轮询异常次数");
         changeScanFailures = counter(registry, "kaer.distribution.change.scan.failures", "增量变更扫描失败次数");
@@ -217,6 +222,10 @@ public class KaerMetrics {
         snapshotBytes = DistributionSummary.builder("kaer.distribution.snapshot.bytes")
                 .description("GetSnapshot 返回的配置内容字节数")
                 .baseUnit("bytes")
+                .register(registry);
+        notificationJitter = DistributionSummary.builder("kaer.distribution.notification.jitter")
+                .description("变更通知随机延迟毫秒数")
+                .baseUnit("milliseconds")
                 .register(registry);
 
         gauge(registry, "kaer.distribution.active.watches", "当前在线 Watch 连接数", activeWatches);
@@ -284,6 +293,11 @@ public class KaerMetrics {
     public void targetSendFailed() { targetSendFailures.increment(); }
     /** 分发队列已满，连接留待下一轮轮询重试。 */
     public void dispatchRejected() { dispatchRejected.increment(); }
+    /** 记录一次变更驱动的通知抖动；延迟值同时进入分布用于观察打散窗口。 */
+    public void notificationJittered(long delayMillis) {
+        notificationsJittered.increment();
+        if (delayMillis > 0) notificationJitter.record(delayMillis);
+    }
 
     /** 记录一轮轮询耗时与结果；成功时刷新心跳时间戳。 */
     public void pollFinished(long nanos, boolean success) {
