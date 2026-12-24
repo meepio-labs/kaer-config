@@ -1,0 +1,16 @@
+kaer-distributor/src/main/java/meepio/kaer/server/release/TargetPlanCache.java
+  h_3407f4a8b1f0e2 20-21,35-36,49-53,58-63,78,80,96,98-111,113-122,124-136,146-148,150,158-159,178-179,193,205-206,218-220,229-233,289-315
+kaer-server/src/test/java/meepio/kaer/server/release/TargetPlanCacheTest.java
+  h_3407f4a8b1f0e2 66-71,162-234
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "bd0006ef6575ca959ebfe203573c5b205c221467",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
