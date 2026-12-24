@@ -1,0 +1,50 @@
+README.md
+  h_3407f4a8b1f0e2 98,394-395
+config/observability/alerts.yml
+  h_3407f4a8b1f0e2 137-154
+config/observability/grafana-dashboard.json
+  h_3407f4a8b1f0e2 762,844-868
+docs/架构设计.md
+  h_3407f4a8b1f0e2 430,432,443,455
+kaer-distributor/src/main/java/meepio/kaer/server/distribution/Distribution.java
+  h_3407f4a8b1f0e2 148-149,187-190,259-269,329-338,775,780,795,800-831,916,935-936,1068-1072
+kaer-server-common/src/main/java/meepio/kaer/server/instance/PresenceService.java
+  h_3407f4a8b1f0e2 103-133
+kaer-server-common/src/main/java/meepio/kaer/server/observability/KaerMetrics.java
+  h_3407f4a8b1f0e2 165-174,264-268,487-496
+kaer-server/src/test/java/meepio/kaer/server/distribution/DistributionBackpressureTest.java
+  h_3407f4a8b1f0e2 531-571
+kaer-server/src/test/java/meepio/kaer/server/instance/PresenceDisconnectIntegrationTest.java
+  h_3407f4a8b1f0e2 1-170
+kaer-server/src/test/java/meepio/kaer/server/storage/SchemaMigrationV5Test.java
+  h_3407f4a8b1f0e2 11,13,22,26-32
+kaer-storage/src/main/java/meepio/kaer/storage/mapper/InstanceMapper.java
+  h_3407f4a8b1f0e2 44-52
+kaer-storage/src/main/java/meepio/kaer/storage/mapper/PresenceMapper.java
+  h_3407f4a8b1f0e2 28-36
+kaer-storage/src/main/resources/kaer-schema-mysql.sql
+  h_3407f4a8b1f0e2 34
+kaer-storage/src/main/resources/kaer-schema.sql
+  h_3407f4a8b1f0e2 35,65
+kaer-storage/src/main/resources/meepio/kaer/storage/mapper/InstanceMapper.xml
+  h_3407f4a8b1f0e2 6,11,19,25,32,39,51,66,68,70,82-83,86,89-97
+kaer-storage/src/main/resources/meepio/kaer/storage/mapper/PresenceMapper.xml
+  h_3407f4a8b1f0e2 34-42
+kaer-storage/src/main/resources/migrations/V6__instance_connected_h2.sql
+  h_3407f4a8b1f0e2 1-2
+kaer-storage/src/main/resources/migrations/V6__instance_connected_mysql.sql
+  h_3407f4a8b1f0e2 1-14
+kaer-storage/src/main/resources/migrations/mysql-add-instance-connected.sql
+  h_3407f4a8b1f0e2 1-14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f5c8b38b940a3eb728ff289ede50dd22f801596d",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
