@@ -1,0 +1,22 @@
+README.md
+  h_3407f4a8b1f0e2 419
+docs/架构设计.md
+  h_3407f4a8b1f0e2 88,90
+kaer-distributor/src/main/java/meepio/kaer/server/distribution/Distribution.java
+  h_3407f4a8b1f0e2 85-86,94-95,117,119-120,127-134,285-291,364-371,389,402,404,934-955,957-965,970,973-978,985,987,994,1637-1638,1645-1650,1655
+kaer-server-common/src/main/java/meepio/kaer/server/observability/KaerMetrics.java
+  h_3407f4a8b1f0e2 358
+kaer-server/src/test/java/meepio/kaer/server/distribution/DistributionBackpressureTest.java
+  h_3407f4a8b1f0e2 284-314
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "935b6dd21b1ab31fcd278bbf98c379a86cceb41f",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
