@@ -116,6 +116,24 @@ groups:
           summary: "Kaer 实例报告队列已满"
           description: "{{ $labels.instance }} 实例上报队列出现拒绝，报告将等待下一次心跳重试，请评估上报线程数或写入能力。"
 
+      - alert: KaerHeartbeatFlushFailures
+        expr: increase(kaer_distribution_heartbeats_flush_failures_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 稳态心跳批量刷新失败"
+          description: "{{ $labels.instance }} 节点聚合的稳态心跳批量写库失败，内存中的最新心跳会继续重试；请检查数据库可用性与锁冲突。"
+
+      - alert: KaerHeartbeatFlushRejected
+        expr: increase(kaer_distribution_heartbeats_flush_rejected_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 稳态心跳批量刷新任务被拒绝"
+          description: "{{ $labels.instance }} 稳态心跳批量刷新提交被报告线程池拒绝，心跳会延后到下一周期重试；请评估 report 线程数、队列容量与数据库写入延迟。"
+
       - alert: KaerInstanceScanFailures
         expr: increase(kaer_instance_presence_scan_failures_total[5m]) > 0
         for: 2m

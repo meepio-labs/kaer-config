@@ -12,6 +12,7 @@ import meepio.kaer.server.release.ReleaseCommand;
 import meepio.kaer.server.release.ReleaseService;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Constructor;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -125,11 +126,43 @@ public class DistributionBackpressureTest {
     /** 发送一份带订阅进度的报告，用于验证异步报告持久化在数据库故障后的恢复。 */
     private static void report(StreamObserver<Wire.ClientReport> upstream, String instance, long sequence,
                                String dataSetId, long version) {
+        report(upstream, instance, "boot-" + instance, sequence, dataSetId, version);
+    }
+
+    /** 发送指定启动号和订阅进度的报告，用于验证新 boot 与状态变化不参与稳态心跳聚合。 */
+    private static void report(StreamObserver<Wire.ClientReport> upstream, String instance, String boot,
+                               long sequence, String dataSetId, long version) {
         Wire.Subscription subscription = Wire.Subscription.newBuilder()
                 .setDataSetId(dataSetId).setRevision(version).setFetched(version).setApplied(version).build();
         upstream.onNext(Wire.ClientReport.newBuilder()
-                .setInstance(instance).setBoot("boot-" + instance).setSequence(sequence)
+                .setInstance(instance).setBoot(boot).setSequence(sequence)
                 .addSubscriptions(subscription).build());
+    }
+
+    /** 手工触发一轮稳态心跳批量刷新，避免测试依赖真实定时器。 */
+    private static void scheduleHeartbeatFlush(Distribution distribution) throws Exception {
+        Method method = Distribution.class.getDeclaredMethod("scheduleHeartbeatFlush");
+        method.setAccessible(true);
+        method.invoke(distribution);
+    }
+
+    /** 从连接中选出待批量刷新的稳态心跳，模拟批量任务已经进入在途状态。 */
+    private static Wire.ClientReport selectHeartbeat(Object watch) throws Exception {
+        Method method = watch.getClass().getDeclaredMethod("trySelectHeartbeatFlush");
+        method.setAccessible(true);
+        return (Wire.ClientReport) method.invoke(watch);
+    }
+
+    /** 直接执行一批稳态心跳落库，用于构造关闭与在途批量刷新并发后的补偿下线场景。 */
+    private static void flushHeartbeatChunk(Distribution distribution, Object watch,
+                                            Wire.ClientReport report) throws Exception {
+        Class<?> flushType = Class.forName("meepio.kaer.server.distribution.Distribution$HeartbeatFlush");
+        Constructor<?> constructor = flushType.getDeclaredConstructor(watch.getClass(), Wire.ClientReport.class);
+        constructor.setAccessible(true);
+        Object item = constructor.newInstance(watch, report);
+        Method method = Distribution.class.getDeclaredMethod("flushHeartbeatChunk", List.class);
+        method.setAccessible(true);
+        method.invoke(distribution, Collections.singletonList(item));
     }
 
     /** 启动真实分发上下文并将轮询间隔拉长，测试通过反射控制每轮扫描。 */
@@ -567,6 +600,230 @@ public class DistributionBackpressureTest {
                     Integer.class, SCOPE, dataSetId, ip));
             assertEquals(0.0, registry.get("kaer.distribution.active.watches").gauge().value(), 0.0);
         }
+    }
+
+    /** 稳态心跳只进入节点内存，周期批量刷新才推进数据库序号并续期在线时间。 */
+    @Test public void steadyHeartbeatsAggregateInMemoryAndFlushPeriodically() throws Exception {
+        String token = UUID.randomUUID().toString();
+        try (ConfigurableApplicationContext ctx = startContext(token,
+                "--kaer.distribution.heartbeat-flush-ms=10000",
+                "--kaer.distribution.heartbeat-batch-size=2",
+                "--kaer.distribution.watch-idle-ms=600000")) {
+            ReleaseService releases = ctx.getBean(ReleaseService.class);
+            Distribution distribution = ctx.getBean(Distribution.class);
+            MeterRegistry registry = ctx.getBean(MeterRegistry.class);
+            JdbcTemplate db = ctx.getBean(JdbcTemplate.class);
+            publish(releases, "agg-one", "agg-two");
+            poll(distribution);
+
+            ControlledObserver firstObserver = new ControlledObserver(true);
+            ControlledObserver secondObserver = new ControlledObserver(true);
+            StreamObserver<Wire.ClientReport> first = openWatch(distribution, "instance-agg-1", "127.0.1.1", firstObserver);
+            StreamObserver<Wire.ClientReport> second = openWatch(distribution, "instance-agg-2", "127.0.1.2", secondObserver);
+            subscribe(first, "instance-agg-1", "agg-one");
+            subscribe(second, "instance-agg-2", "agg-two");
+            waitUntil(() -> db.queryForObject("SELECT COUNT(*) FROM instance_report WHERE name LIKE 'agg-%'",
+                    Integer.class) == 2);
+
+            double aggregatedBefore = registry.get("kaer.distribution.heartbeats.aggregated").counter().count();
+            double flushedBefore = registry.get("kaer.distribution.heartbeats.flushed").counter().count();
+            db.update("UPDATE instance_report SET seen=TIMESTAMPADD(MINUTE,-2,CURRENT_TIMESTAMP) WHERE name LIKE 'agg-%'");
+
+            report(first, "instance-agg-1", 2, "agg-one", 0);
+            report(second, "instance-agg-2", 2, "agg-two", 0);
+            waitUntil(() -> registry.get("kaer.distribution.heartbeats.aggregated").counter().count()
+                    >= aggregatedBefore + 2.0);
+
+            // 批量刷新之前数据库仍停留在上一个序号和旧的在线时间。
+            assertEquals(Long.valueOf(1L), db.queryForObject(
+                    "SELECT seq FROM instance_report WHERE instance='instance-agg-1' AND name='agg-one'", Long.class));
+            assertEquals(Integer.valueOf(0), db.queryForObject(
+                    "SELECT COUNT(*) FROM instance_report WHERE name LIKE 'agg-%' "
+                            + "AND seen >= TIMESTAMPADD(SECOND,-30,CURRENT_TIMESTAMP)", Integer.class));
+
+            scheduleHeartbeatFlush(distribution);
+            waitUntil(() -> registry.get("kaer.distribution.heartbeats.flushed").counter().count()
+                    >= flushedBefore + 2.0);
+            assertEquals(Long.valueOf(2L), db.queryForObject(
+                    "SELECT seq FROM instance_report WHERE instance='instance-agg-1' AND name='agg-one'", Long.class));
+            assertEquals(Long.valueOf(2L), db.queryForObject(
+                    "SELECT seq FROM instance_report WHERE instance='instance-agg-2' AND name='agg-two'", Long.class));
+            assertEquals(Integer.valueOf(2), db.queryForObject(
+                    "SELECT COUNT(*) FROM instance_report WHERE name LIKE 'agg-%' "
+                            + "AND seen >= TIMESTAMPADD(SECOND,-30,CURRENT_TIMESTAMP)", Integer.class));
+        }
+    }
+
+    /** 状态变化、新 boot 与订阅集合变化必须立即落库，不能被稳态心跳聚合延迟。 */
+    @Test public void businessStateBootAndSubscriptionChangesPersistImmediately() throws Exception {
+        String token = UUID.randomUUID().toString();
+        try (ConfigurableApplicationContext ctx = startContext(token,
+                "--kaer.distribution.heartbeat-flush-ms=10000",
+                "--kaer.distribution.watch-idle-ms=600000")) {
+            ReleaseService releases = ctx.getBean(ReleaseService.class);
+            Distribution distribution = ctx.getBean(Distribution.class);
+            MeterRegistry registry = ctx.getBean(MeterRegistry.class);
+            JdbcTemplate db = ctx.getBean(JdbcTemplate.class);
+            publish(releases, "agg-state", "agg-extra");
+            poll(distribution);
+
+            ControlledObserver observer = new ControlledObserver(true);
+            String instance = "instance-agg-state";
+            StreamObserver<Wire.ClientReport> upstream = openWatch(distribution, instance, "127.0.1.3", observer);
+            subscribe(upstream, instance, "agg-state");
+            waitUntil(() -> db.queryForObject("SELECT COUNT(*) FROM instance_report WHERE instance=?",
+                    Integer.class, instance) == 1);
+
+            double aggregatedBefore = registry.get("kaer.distribution.heartbeats.aggregated").counter().count();
+            report(upstream, instance, 2, "agg-state", 0);
+            waitUntil(() -> registry.get("kaer.distribution.heartbeats.aggregated").counter().count()
+                    >= aggregatedBefore + 1.0);
+            assertEquals(Long.valueOf(1L), db.queryForObject(
+                    "SELECT seq FROM instance_report WHERE instance=? AND boot=?", Long.class,
+                    instance, "boot-" + instance));
+
+            // 生效版本变化必须绕过聚合，立即更新数据库。
+            report(upstream, instance, 3, "agg-state", 7);
+            waitUntil(() -> Long.valueOf(3L).equals(db.queryForObject(
+                    "SELECT seq FROM instance_report WHERE instance=? AND boot=?", Long.class,
+                    instance, "boot-" + instance)));
+            assertEquals(Long.valueOf(7L), db.queryForObject(
+                    "SELECT applied FROM instance_report WHERE instance=? AND boot=?", Long.class,
+                    instance, "boot-" + instance));
+
+            // 新 boot 的序号从 1 重新开始，也必须立即建行，不能被旧 boot 的高序号过滤。
+            report(upstream, instance, "boot-new", 1, "agg-state", 7);
+            waitUntil(() -> Integer.valueOf(1).equals(db.queryForObject(
+                    "SELECT COUNT(*) FROM instance_report WHERE instance=? AND boot='boot-new' AND seq=1",
+                    Integer.class, instance)));
+
+            // 订阅集合变化同样应立即落库，并覆盖两个配置集的会话状态。
+            double aggregatedAfterBoot = registry.get("kaer.distribution.heartbeats.aggregated").counter().count();
+            Wire.ClientReport changed = Wire.ClientReport.newBuilder()
+                    .setInstance(instance).setBoot("boot-new").setSequence(2)
+                    .addSubscriptions(Wire.Subscription.newBuilder().setDataSetId("agg-state")
+                            .setRevision(7).setFetched(7).setApplied(7).build())
+                    .addSubscriptions(Wire.Subscription.newBuilder().setDataSetId("agg-extra")
+                            .setRevision(0).setFetched(0).setApplied(0).build())
+                    .build();
+            upstream.onNext(changed);
+            waitUntil(() -> Integer.valueOf(2).equals(db.queryForObject(
+                    "SELECT COUNT(*) FROM instance_report WHERE instance=? AND boot='boot-new' AND seq=2",
+                    Integer.class, instance)));
+            assertEquals(aggregatedAfterBoot,
+                    registry.get("kaer.distribution.heartbeats.aggregated").counter().count(), 0.0);
+        }
+    }
+
+    /** 批量刷新失败时不丢失内存中的最新心跳，数据库恢复后下一轮可以幂等补写成功。 */
+    @Test public void failedHeartbeatFlushRetriesWithoutLosingLatestSequence() throws Exception {
+        String token = UUID.randomUUID().toString();
+        try (ConfigurableApplicationContext ctx = startContext(token,
+                "--kaer.distribution.heartbeat-flush-ms=10000",
+                "--kaer.distribution.watch-idle-ms=600000")) {
+            ReleaseService releases = ctx.getBean(ReleaseService.class);
+            Distribution distribution = ctx.getBean(Distribution.class);
+            MeterRegistry registry = ctx.getBean(MeterRegistry.class);
+            JdbcTemplate db = ctx.getBean(JdbcTemplate.class);
+            publish(releases, "agg-retry");
+            poll(distribution);
+
+            ControlledObserver observer = new ControlledObserver(true);
+            String instance = "instance-agg-retry";
+            StreamObserver<Wire.ClientReport> upstream = openWatch(distribution, instance, "127.0.1.4", observer);
+            subscribe(upstream, instance, "agg-retry");
+            waitUntil(() -> Integer.valueOf(1).equals(db.queryForObject(
+                    "SELECT COUNT(*) FROM instance_report WHERE instance=? AND seq=1", Integer.class, instance)));
+
+            double aggregatedBefore = registry.get("kaer.distribution.heartbeats.aggregated").counter().count();
+            double failuresBefore = registry.get("kaer.distribution.heartbeats.flush.failures").counter().count();
+            double flushedBefore = registry.get("kaer.distribution.heartbeats.flushed").counter().count();
+            report(upstream, instance, 2, "agg-retry", 0);
+            waitUntil(() -> registry.get("kaer.distribution.heartbeats.aggregated").counter().count()
+                    >= aggregatedBefore + 1.0);
+
+            renameTable(db, "instance_report", "instance_report_heartbeat_offline");
+            scheduleHeartbeatFlush(distribution);
+            waitUntil(() -> registry.get("kaer.distribution.heartbeats.flush.failures").counter().count()
+                    >= failuresBefore + 1.0);
+            renameTable(db, "instance_report_heartbeat_offline", "instance_report");
+
+            // 失败后在途标记已释放，周期任务可以继续选择同一份最新心跳并补写成功。
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (registry.get("kaer.distribution.heartbeats.flushed").counter().count() < flushedBefore + 1.0
+                    && System.nanoTime() < deadline) {
+                scheduleHeartbeatFlush(distribution);
+                Thread.sleep(20);
+            }
+            assertTrue("retry flush did not succeed before timeout",
+                    registry.get("kaer.distribution.heartbeats.flushed").counter().count() >= flushedBefore + 1.0);
+            assertEquals(Long.valueOf(2L), db.queryForObject(
+                    "SELECT seq FROM instance_report WHERE instance=? AND name='agg-retry'", Long.class, instance));
+        }
+    }
+
+    /** Watch 关闭后在途批量心跳仍可能落库，落库完成必须补一次下线，最终会话与地址保持离线。 */
+    @Test public void heartbeatFlushCompletedAfterCloseReappliesDisconnect() throws Exception {
+        String token = UUID.randomUUID().toString();
+        try (ConfigurableApplicationContext ctx = startContext(token,
+                "--kaer.distribution.heartbeat-flush-ms=10000",
+                "--kaer.distribution.watch-idle-ms=600000")) {
+            ReleaseService releases = ctx.getBean(ReleaseService.class);
+            Distribution distribution = ctx.getBean(Distribution.class);
+            MeterRegistry registry = ctx.getBean(MeterRegistry.class);
+            JdbcTemplate db = ctx.getBean(JdbcTemplate.class);
+            publish(releases, "agg-close");
+            poll(distribution);
+
+            ControlledObserver observer = new ControlledObserver(true);
+            String instance = "instance-agg-close";
+            String ip = "127.0.1.5";
+            StreamObserver<Wire.ClientReport> upstream = openWatch(distribution, instance, ip, observer);
+            subscribe(upstream, instance, "agg-close");
+            waitUntil(() -> Integer.valueOf(1).equals(db.queryForObject(
+                    "SELECT COUNT(*) FROM instance_report WHERE instance=? AND seq=1 AND connected=true",
+                    Integer.class, instance)));
+            waitUntil(() -> Boolean.TRUE.equals(db.queryForObject(
+                    "SELECT online FROM subscription_ip WHERE scope=? AND name='agg-close' AND ip=?",
+                    Boolean.class, SCOPE, ip)));
+
+            double aggregatedBefore = registry.get("kaer.distribution.heartbeats.aggregated").counter().count();
+            report(upstream, instance, 2, "agg-close", 0);
+            waitUntil(() -> registry.get("kaer.distribution.heartbeats.aggregated").counter().count()
+                    >= aggregatedBefore + 1.0);
+            Object watch = watches(distribution).iterator().next();
+            Wire.ClientReport selected = selectHeartbeat(watch);
+            assertNotNull(selected);
+            assertEquals(2L, selected.getSequence());
+
+            upstream.onCompleted();
+            waitUntil(() -> {
+                try {
+                    return watches(distribution).isEmpty();
+                } catch (Exception e) {
+                    throw new AssertionError(e);
+                }
+            });
+            // 模拟批量任务已经选出心跳、但关闭先完成、随后事务才提交的竞态。
+            flushHeartbeatChunk(distribution, watch, selected);
+
+            waitUntil(() -> Boolean.FALSE.equals(db.queryForObject(
+                    "SELECT connected FROM instance_report WHERE instance=? AND name='agg-close'",
+                    Boolean.class, instance))
+                    && Boolean.FALSE.equals(db.queryForObject(
+                    "SELECT online FROM subscription_ip WHERE scope=? AND name='agg-close' AND ip=?",
+                    Boolean.class, SCOPE, ip)));
+            assertEquals(Long.valueOf(2L), db.queryForObject(
+                    "SELECT seq FROM instance_report WHERE instance=? AND name='agg-close'", Long.class, instance));
+            assertTrue(eventCount(db, ip, "agg-close", "OFFLINE", "DISCONNECT") >= 1);
+        }
+    }
+
+    /** 统计指定连接和配置集的离线事件数，用于验证补偿下线确实留下状态转换记录。 */
+    private static int eventCount(JdbcTemplate db, String ip, String dataSetId, String type, String reason) {
+        return db.queryForObject("SELECT COUNT(*) FROM subscription_ip_event "
+                        + "WHERE scope=? AND name=? AND ip=? AND event_type=? AND reason=?",
+                Integer.class, SCOPE, dataSetId, ip, type, reason);
     }
 
     /** 轮询等待条件成立，统一使用五秒上限避免故障测试永久挂起。 */

@@ -866,6 +866,26 @@
           "refId": "N",
           "expr": "sum by (instance) (rate(kaer_instance_presence_disconnects_rejected_total{kaer_role=~\"$kaer_role\"}[1m]))",
           "legendFormat": "{{instance}} 快速下线队列拒绝/秒"
+        },
+        {
+          "refId": "O",
+          "expr": "sum by (instance) (rate(kaer_distribution_heartbeats_aggregated_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 稳态心跳内存聚合/秒"
+        },
+        {
+          "refId": "P",
+          "expr": "sum by (instance) (rate(kaer_distribution_heartbeats_flushed_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 稳态心跳批量刷新/秒"
+        },
+        {
+          "refId": "Q",
+          "expr": "sum by (instance) (rate(kaer_distribution_heartbeats_flush_failures_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 稳态心跳刷新失败/秒"
+        },
+        {
+          "refId": "R",
+          "expr": "sum by (instance) (rate(kaer_distribution_heartbeats_flush_rejected_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 稳态心跳刷新拒绝/秒"
         }
       ]
     },

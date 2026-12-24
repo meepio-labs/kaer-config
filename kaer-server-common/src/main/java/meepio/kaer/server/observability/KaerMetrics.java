@@ -152,6 +152,14 @@ public class KaerMetrics {
     private final Counter reportHeartbeats;
     /** 业务状态发生变化、回退到完整 upsert 的订阅报告数。 */
     private final Counter reportStateChanges;
+    /** 分发节点在内存中吸收、暂不立即写入数据库的稳态心跳数。 */
+    private final Counter heartbeatAggregated;
+    /** 稳态心跳批量刷新事务成功提交时处理的报告数。 */
+    private final Counter heartbeatFlushed;
+    /** 稳态心跳批量刷新失败次数。 */
+    private final Counter heartbeatFlushFailures;
+    /** 稳态心跳批量刷新因队列满或停机被拒绝的次数。 */
+    private final Counter heartbeatFlushRejected;
     /** 同一 IP 在续期节流窗口内已刷新，本次心跳跳过 subscription_ip 写入的次数。 */
     private final Counter presenceTouchesSkipped;
     /** 过期实例离线扫描执行的非空批次数。 */
@@ -256,6 +264,10 @@ public class KaerMetrics {
         reportAccepted = counter(registry, "kaer.instance.reports.accepted", "写入实例状态的订阅报告数");
         reportHeartbeats = counter(registry, "kaer.instance.reports.heartbeat", "业务状态未变化、仅刷新 seen 与 seq 的心跳报告数");
         reportStateChanges = counter(registry, "kaer.instance.reports.state.changed", "业务状态发生变化并执行完整 upsert 的订阅报告数");
+        heartbeatAggregated = counter(registry, "kaer.distribution.heartbeats.aggregated", "分发节点在内存中吸收、暂不立即写库的稳态心跳数");
+        heartbeatFlushed = counter(registry, "kaer.distribution.heartbeats.flushed", "稳态心跳批量刷新事务成功提交的报告数");
+        heartbeatFlushFailures = counter(registry, "kaer.distribution.heartbeats.flush.failures", "稳态心跳批量刷新失败次数");
+        heartbeatFlushRejected = counter(registry, "kaer.distribution.heartbeats.flush.rejected", "稳态心跳批量刷新因队列满或停机被拒绝的次数");
         presenceTouchesSkipped = counter(registry, "kaer.instance.presence.touches.skipped", "续期节流窗口内跳过 subscription_ip 写入的心跳次数");
         instanceScanBatches = counter(registry, "kaer.instance.presence.scan.batches", "过期实例离线扫描执行的非空批次数");
         instanceScanOffline = counter(registry, "kaer.instance.presence.scan.offline", "过期实例离线扫描成功置为离线的地址数");
@@ -474,6 +486,14 @@ public class KaerMetrics {
     public void reportHeartbeat() { reportHeartbeats.increment(); }
     /** 业务状态发生变化，心跳执行完整 upsert。 */
     public void reportStateChanged() { reportStateChanges.increment(); }
+    /** 分发节点在内存中吸收一条稳态心跳，等待周期批量刷库。 */
+    public void heartbeatAggregated() { heartbeatAggregated.increment(); }
+    /** 稳态心跳批量刷新成功，累计提交的报告数。 */
+    public void heartbeatFlushed(int count) { if (count > 0) heartbeatFlushed.increment(count); }
+    /** 稳态心跳批量刷新失败，下一周期继续重试。 */
+    public void heartbeatFlushFailed() { heartbeatFlushFailures.increment(); }
+    /** 稳态心跳批量刷新任务被拒绝调度。 */
+    public void heartbeatFlushRejected() { heartbeatFlushRejected.increment(); }
     /** 共享 IP 的在线地址仍在续期窗口内，本次心跳未重复写 subscription_ip。 */
     public void presenceTouchSkipped() { presenceTouchesSkipped.increment(); }
     /** 过期实例离线扫描完成一个非空批次。 */

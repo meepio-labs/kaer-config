@@ -5,6 +5,7 @@ import meepio.kaer.protocol.Wire;
 import meepio.kaer.server.KaerServer;
 import meepio.kaer.storage.mapper.InstanceMapper;
 import java.util.Arrays;
+import java.util.List;
 import java.util.UUID;
 import org.junit.Test;
 import org.springframework.boot.SpringApplication;
@@ -124,6 +125,62 @@ public class PresenceDisconnectIntegrationTest {
         }
     }
 
+    @Test
+    public void reportBatchPersistsMultipleInstancesAndKeepsDuplicateAndGenerationRules() {
+        try (ConfigurableApplicationContext ctx = startContext()) {
+            PresenceService presence = ctx.getBean(PresenceService.class);
+            JdbcTemplate db = ctx.getBean(JdbcTemplate.class);
+            MeterRegistry registry = ctx.getBean(MeterRegistry.class);
+
+            List<PresenceService.IncomingReport> firstBatch = Arrays.asList(
+                    new PresenceService.IncomingReport(SCOPE, IP,
+                            report("instance-a", "boot-a", 1L, 1L, 0L, "orders", "billing")),
+                    new PresenceService.IncomingReport(SCOPE, IP,
+                            report("instance-b", "boot-b", 1L, 1L, 0L, "orders")));
+            double receivedBefore = registry.get("kaer.instance.reports.received").counter().count();
+            presence.reportBatch(firstBatch);
+
+            assertEquals(receivedBefore + 2.0,
+                    registry.get("kaer.instance.reports.received").counter().count(), 0.0);
+            assertSession(db, "instance-a", "boot-a", "orders", true);
+            assertSession(db, "instance-a", "boot-a", "billing", true);
+            assertSession(db, "instance-b", "boot-b", "orders", true);
+            assertAddress(db, IP, "orders", true);
+            assertAddress(db, IP, "billing", true);
+
+            // 同 boot 的重复序号仍必须被批量路径拒绝，不能覆盖状态或推进版本。
+            double duplicatesBefore = registry.get("kaer.instance.reports.duplicates").counter().count();
+            presence.reportBatch(Arrays.asList(new PresenceService.IncomingReport(SCOPE, IP,
+                    report("instance-a", "boot-a", 1L, 9L, 0L, "orders", "billing"))));
+            // 报告中包含 orders、billing 两个订阅，每个订阅都判定为重复。
+            assertEquals(duplicatesBefore + 2.0,
+                    registry.get("kaer.instance.reports.duplicates").counter().count(), 0.0);
+            assertEquals(Long.valueOf(1L), db.queryForObject(
+                    "SELECT seq FROM instance_report WHERE instance='instance-a' AND boot='boot-a' AND name='orders'",
+                    Long.class));
+
+            // 状态变化的更高序号走完整 upsert，多个配置集一起更新。
+            presence.reportBatch(Arrays.asList(new PresenceService.IncomingReport(SCOPE, IP,
+                    report("instance-a", "boot-a", 2L, 5L, 0L, "orders", "billing"))));
+            assertEquals(Long.valueOf(2L), db.queryForObject(
+                    "SELECT seq FROM instance_report WHERE instance='instance-a' AND boot='boot-a' AND name='billing'",
+                    Long.class));
+            assertEquals(Long.valueOf(5L), db.queryForObject(
+                    "SELECT applied FROM instance_report WHERE instance='instance-a' AND boot='boot-a' AND name='billing'",
+                    Long.class));
+
+            // 站点代次为 0 时，携带旧代次 1 的报告必须被跳过且不修改会话。
+            double staleBefore = registry.get("kaer.instance.reports.stale.generations").counter().count();
+            presence.reportBatch(Arrays.asList(new PresenceService.IncomingReport(SCOPE, IP,
+                    report("instance-b", "boot-b", 2L, 7L, 1L, "orders"))));
+            assertEquals(staleBefore + 1.0,
+                    registry.get("kaer.instance.reports.stale.generations").counter().count(), 0.0);
+            assertEquals(Long.valueOf(1L), db.queryForObject(
+                    "SELECT seq FROM instance_report WHERE instance='instance-b' AND boot='boot-b' AND name='orders'",
+                    Long.class));
+        }
+    }
+
     private static ConfigurableApplicationContext startContext() {
         SpringApplication app = new SpringApplication(KaerServer.class);
         app.setWebApplicationType(WebApplicationType.NONE);
@@ -140,13 +197,19 @@ public class PresenceDisconnectIntegrationTest {
 
     private static void report(PresenceService presence, String instance, String boot, long sequence,
                                String ip, String... dataSetIds) {
+        presence.report(SCOPE, ip, report(instance, boot, sequence, 1L, 0L, dataSetIds));
+    }
+
+    private static Wire.ClientReport report(String instance, String boot, long sequence, long applied,
+                                            long generation, String... dataSetIds) {
         Wire.ClientReport.Builder report = Wire.ClientReport.newBuilder()
                 .setInstance(instance).setBoot(boot).setSequence(sequence);
         for (String dataSetId : dataSetIds) {
             report.addSubscriptions(Wire.Subscription.newBuilder()
-                    .setDataSetId(dataSetId).setRevision(1L).setFetched(1L).setApplied(1L).build());
+                    .setDataSetId(dataSetId).setRevision(applied).setFetched(applied).setApplied(applied)
+                    .setGeneration(generation).build());
         }
-        presence.report(SCOPE, ip, report.build());
+        return report.build();
     }
 
     private static void assertSession(JdbcTemplate db, String instance, String boot, String dataSetId,

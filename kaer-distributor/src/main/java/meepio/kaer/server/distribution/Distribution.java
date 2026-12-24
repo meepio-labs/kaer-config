@@ -2,6 +2,7 @@ package meepio.kaer.server.distribution;
 
 import meepio.kaer.server.auth.Access;
 import meepio.kaer.server.instance.PresenceService;
+import meepio.kaer.server.instance.ReportRetention;
 import meepio.kaer.server.observability.KaerMetrics;
 import meepio.kaer.server.release.SnapshotService;
 import meepio.kaer.server.release.TargetPlan;
@@ -51,6 +52,10 @@ public class Distribution implements ServerInterceptor {
     private static final int CHANGE_BATCH_SIZE = 500;
     /** 单轮轮询最多连续消费的变更批次数，避免积压时长期占用调度线程。 */
     private static final int MAX_CHANGE_BATCHES_PER_POLL = 20;
+    /** 稳态心跳批量刷新周期与实例活跃窗口之间至少保留的余量毫秒，防止一次刷新延迟导致在线状态误判离线。 */
+    private static final long HEARTBEAT_ACTIVE_MARGIN_MILLIS = 10000L;
+    /** 自动推导稳态心跳刷新周期时的默认上限毫秒。 */
+    private static final long DEFAULT_HEARTBEAT_FLUSH_MILLIS = 10000L;
     /** 从客户端凭证解析的隔离范围，随 gRPC Context 传递给各处理方法。 */
     private static final Context.Key<String> SCOPE = Context.key("scope");
     /** 通过格式检查的实例标识，用于分桶以及校验上报实例一致性。 */
@@ -131,12 +136,27 @@ public class Distribution implements ServerInterceptor {
         thread.setDaemon(true);
         return thread;
     });
+    /**
+     * 稳态心跳批量刷新调度器。
+     *
+     * <p>独立于轮询和报告线程，定期扫描节点内存中的最新心跳并拆分成有界批次提交到报告线程池；
+     * 调度线程只做内存选择和任务投递，不执行数据库操作。</p>
+     */
+    private final ScheduledExecutorService heartbeatFlushScheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "kaer-distribution-heartbeat-flush");
+        thread.setDaemon(true);
+        return thread;
+    });
+    /** 扫描心跳时的轮转游标，避免连接数超过单批上限时固定从同一批连接开始造成饥饿。 */
+    private final AtomicInteger heartbeatScanCursor = new AtomicInteger();
     /** 保存订阅方最近报告的拉取、生效及错误状态。 */
     private final PresenceService instances;
     /** 把客户端 Bearer 凭证映射为其授权范围。 */
     private final Access access;
     /** 读取 target_change 游标及变更记录，通知本节点上的在线订阅。 */
     private final ReleaseMapper releases;
+    /** 读取统一的实例活跃窗口，用于推导并校验稳态心跳刷新周期。 */
+    private final ReportRetention retention;
     /** 记录连接、订阅、目标下发、轮询、快照拉取和实例上报指标。 */
     private final KaerMetrics metrics;
     /** 凭证吊销监听器，启动时注册到 Access，停机时注销，避免热加载线程持有已关闭组件的引用。 */
@@ -192,6 +212,14 @@ public class Distribution implements ServerInterceptor {
     @Value("${kaer.distribution.watch-idle-ms:90000}") long watchIdleMillis = 90000;
     /** Watch 空闲巡检间隔毫秒；实际间隔不会超过空闲超时的三分之一，避免清理延迟过大。 */
     @Value("${kaer.distribution.watch-idle-sweep-ms:5000}") long watchIdleSweepMillis = 5000;
+    /** 稳态心跳批量刷新周期毫秒；0 表示按实例活跃窗口自动推导并限制在安全上限内。 */
+    @Value("${kaer.distribution.heartbeat-flush-ms:0}") long heartbeatFlushMillis = 0;
+    /** 单次批量刷新最多合并的实例报告数，避免单个事务持锁过多。 */
+    @Value("${kaer.distribution.heartbeat-batch-size:200}") int heartbeatBatchSize = 200;
+    /** 单次批量刷新最多展开的订阅数，避免单事务锁范围随订阅数膨胀。 */
+    @Value("${kaer.distribution.heartbeat-batch-subscriptions:2000}") int heartbeatBatchSubscriptions = 2000;
+    /** 启动时计算并校验后的稳态心跳刷新周期，供调度器和测试读取。 */
+    private long heartbeatFlushPeriodMillis;
     /** 上一次全量核对时间，只由调度线程读写。 */
     private long lastReconcileAt;
     /** gRPC 服务监听地址。 */
@@ -213,12 +241,13 @@ public class Distribution implements ServerInterceptor {
 
     /** 组装分发所需的计划缓存、目标查询、报告存储、身份校验、变更游标和指标组件。 */
     public Distribution(SnapshotService snapshots, TargetPlanCache plans, PresenceService instances,
-                        Access access, ReleaseMapper releases, KaerMetrics metrics) {
+                        Access access, ReleaseMapper releases, ReportRetention retention, KaerMetrics metrics) {
         this.snapshots = snapshots;
         this.plans = plans;
         this.instances = instances;
         this.access = access;
         this.releases = releases;
+        this.retention = retention;
         this.metrics = metrics;
     }
 
@@ -234,6 +263,8 @@ public class Distribution implements ServerInterceptor {
         if (cert.trim().isEmpty() != key.trim().isEmpty()) {
             throw new IllegalStateException("kaer.grpc.cert and kaer.grpc.key must be configured together");
         }
+        // 在启动监听前校验心跳刷新周期，配置过慢会在活跃窗口内来不及续期而被误判离线。
+        heartbeatFlushPeriodMillis = resolveHeartbeatFlushPeriod();
         // 先创建分发线程池再启动 gRPC 服务，确保首个 Watch 建立后即可安全提交刷新任务。
         int threads = Math.max(1, dispatchThreads);
         int queueSize = Math.max(1, dispatchQueueCapacity);
@@ -286,6 +317,10 @@ public class Distribution implements ServerInterceptor {
             long sweep = Math.max(10L, Math.min(watchIdleSweepMillis <= 0 ? idle / 3 : watchIdleSweepMillis, idle / 3));
             watchIdleScheduler.scheduleWithFixedDelay(this::closeIdleWatches, sweep, sweep, TimeUnit.MILLISECONDS);
         }
+        // 稳态心跳先在节点内存合并，再按周期批量刷新 seen/seq，降低大规模连接下的数据库写压力。
+        long heartbeatFlush = heartbeatFlushPeriodMillis;
+        heartbeatFlushScheduler.scheduleWithFixedDelay(this::runHeartbeatFlushSchedule,
+                heartbeatFlush, heartbeatFlush, TimeUnit.MILLISECONDS);
         // 分发轮询调度已启动，健康检查据此启用分发鲜度判定并开始计算启动宽限窗口。
         metrics.distributionStarted();
     }
@@ -305,6 +340,7 @@ public class Distribution implements ServerInterceptor {
         notifyJitterScheduler.shutdownNow();
         reportRetryScheduler.shutdownNow();
         watchIdleScheduler.shutdownNow();
+        heartbeatFlushScheduler.shutdownNow();
         ThreadPoolExecutor pool = dispatch;
         if (pool != null) pool.shutdownNow();
         Server currentServer = server;
@@ -342,6 +378,110 @@ public class Distribution implements ServerInterceptor {
         metrics.setChangeCursor(changeCursor);
         // 轮询调度已停止，健康检查不再把该进程视为分发节点。
         metrics.distributionStopped();
+    }
+
+    /** 计算稳态心跳批量刷新周期：必须明显小于实例活跃窗口，给上报延迟和故障重试留出余量。 */
+    private long resolveHeartbeatFlushPeriod() {
+        long activeMillis = TimeUnit.SECONDS.toMillis(Math.max(1, retention.activeSeconds()));
+        long maxSafe = Math.max(10L, (activeMillis - HEARTBEAT_ACTIVE_MARGIN_MILLIS) / 2);
+        if (heartbeatFlushMillis > 0) {
+            if (heartbeatFlushMillis > maxSafe) {
+                throw new IllegalStateException("kaer.distribution.heartbeat-flush-ms must not exceed "
+                        + maxSafe + "ms for kaer.instance-active-seconds=" + retention.activeSeconds());
+            }
+            return Math.max(10L, heartbeatFlushMillis);
+        }
+        return Math.max(10L, Math.min(DEFAULT_HEARTBEAT_FLUSH_MILLIS, maxSafe));
+    }
+
+    /** 捕获周期调度异常，避免单次意外失败让 ScheduledExecutorService 永久停止后续刷新。 */
+    private void runHeartbeatFlushSchedule() {
+        try {
+            scheduleHeartbeatFlush();
+        } catch (RuntimeException e) {
+            LOG.warn("heartbeat flush schedule failed", e);
+        }
+    }
+
+    /**
+     * 扫描节点内存中的稳态心跳并分批提交批量刷新。
+     *
+     * <p>调度线程只读取并标记 Watch 的待刷新心跳，不执行数据库操作。每批同时受报告数和展开后的订阅数限制，
+     * 避免单个事务锁范围过大；报告线程池队列满或停机时释放本轮选择，下一周期继续重试。</p>
+     */
+    private void scheduleHeartbeatFlush() {
+        if (stopped.get()) return;
+        ThreadPoolExecutor pool = reportExecutor;
+        if (pool == null) return;
+        List<Watch> snapshot = new ArrayList<>(watches);
+        if (snapshot.isEmpty()) return;
+        int start = Math.floorMod(heartbeatScanCursor.getAndIncrement(), snapshot.size());
+        int maxReports = Math.max(1, heartbeatBatchSize);
+        int maxSubscriptions = Math.max(1, heartbeatBatchSubscriptions);
+        List<List<HeartbeatFlush>> chunks = new ArrayList<>();
+        List<HeartbeatFlush> current = new ArrayList<>();
+        int currentSubscriptions = 0;
+        for (int i = 0; i < snapshot.size() && !stopped.get(); i++) {
+            Watch watch = snapshot.get((start + i) % snapshot.size());
+            Wire.ClientReport report = watch.trySelectHeartbeatFlush();
+            if (report == null) continue;
+            int subscriptions = report.getSubscriptionsCount();
+            if (!current.isEmpty()
+                    && (current.size() >= maxReports || currentSubscriptions + subscriptions > maxSubscriptions)) {
+                chunks.add(current);
+                current = new ArrayList<>();
+                currentSubscriptions = 0;
+            }
+            current.add(new HeartbeatFlush(watch, report));
+            currentSubscriptions += subscriptions;
+        }
+        if (!current.isEmpty()) chunks.add(current);
+        if (chunks.isEmpty()) return;
+        for (int i = 0; i < chunks.size(); i++) {
+            if (stopped.get()) {
+                releaseHeartbeatChunks(chunks, i);
+                return;
+            }
+            List<HeartbeatFlush> chunk = chunks.get(i);
+            try {
+                pool.execute(() -> flushHeartbeatChunk(chunk));
+            } catch (RejectedExecutionException e) {
+                metrics.heartbeatFlushRejected();
+                releaseHeartbeatChunks(chunks, i);
+                return;
+            }
+        }
+    }
+
+    /** 在一个事务内批量刷新一批稳态心跳；失败时保留内存心跳，下一周期继续重试。 */
+    private void flushHeartbeatChunk(List<HeartbeatFlush> chunk) {
+        if (stopped.get()) {
+            releaseHeartbeatChunk(chunk);
+            return;
+        }
+        List<PresenceService.IncomingReport> incoming = new ArrayList<>(chunk.size());
+        for (HeartbeatFlush flush : chunk) {
+            incoming.add(new PresenceService.IncomingReport(flush.watch.scope, flush.watch.clientIp, flush.report));
+        }
+        try {
+            instances.reportBatch(incoming);
+            metrics.heartbeatFlushed(chunk.size());
+            for (HeartbeatFlush flush : chunk) flush.watch.heartbeatFlushSucceeded(flush.report);
+        } catch (RuntimeException e) {
+            metrics.heartbeatFlushFailed();
+            LOG.warn("failed to flush {} aggregated instance heartbeats", chunk.size(), e);
+            releaseHeartbeatChunk(chunk);
+        }
+    }
+
+    /** 释放指定批次及后续批次的在途选择标记，使下一轮可以重新选择这些心跳。 */
+    private void releaseHeartbeatChunks(List<List<HeartbeatFlush>> chunks, int from) {
+        for (int i = from; i < chunks.size(); i++) releaseHeartbeatChunk(chunks.get(i));
+    }
+
+    /** 释放单批心跳的在途选择标记，不丢弃 Watch 中保存的最新待刷新报告。 */
+    private void releaseHeartbeatChunk(List<HeartbeatFlush> chunk) {
+        for (HeartbeatFlush flush : chunk) flush.watch.heartbeatFlushFailed(flush.report);
     }
 
     /** 认证 token 并校验实例头，将授权 scope 和实例标识放入调用上下文。 */
@@ -829,6 +969,47 @@ public class Distribution implements ServerInterceptor {
         }
     }
 
+    /** 忽略序号后的报告业务状态签名，订阅按配置集排序后比较，消除上报顺序差异。 */
+    private static final class ReportSignature {
+        /** 客户端启动标识发生变化时必须立即落库，不属于稳态心跳。 */
+        private final String boot;
+        /** 排序后的订阅状态，覆盖生效版本、通知进度、加载状态和错误等全部业务字段。 */
+        private final List<Wire.Subscription> subscriptions;
+
+        private ReportSignature(String boot, List<Wire.Subscription> subscriptions) {
+            this.boot = boot;
+            this.subscriptions = subscriptions;
+        }
+
+        static ReportSignature of(Wire.ClientReport report) {
+            List<Wire.Subscription> sorted = new ArrayList<>(report.getSubscriptionsList());
+            sorted.sort(Comparator.comparing(Wire.Subscription::getDataSetId));
+            return new ReportSignature(report.getBoot(), sorted);
+        }
+
+        @Override public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof ReportSignature)) return false;
+            ReportSignature that = (ReportSignature) other;
+            return boot.equals(that.boot) && subscriptions.equals(that.subscriptions);
+        }
+
+        @Override public int hashCode() {
+            return 31 * boot.hashCode() + subscriptions.hashCode();
+        }
+    }
+
+    /** 一份已从 Watch 选出的稳态心跳及其在途批量刷新任务。 */
+    private static final class HeartbeatFlush {
+        final Watch watch;
+        final Wire.ClientReport report;
+
+        HeartbeatFlush(Watch watch, Wire.ClientReport report) {
+            this.watch = watch;
+            this.report = report;
+        }
+    }
+
     /** 单个目标发送结果，用于决定继续处理当前批、等待下一轮还是结束连接。 */
     private enum SendOutcome {
         /** 成功发送目标通知。 */
@@ -878,6 +1059,18 @@ public class Distribution implements ServerInterceptor {
         private final Object reportLock = new Object();
         /** 最近一份尚未异步落库的实例报告；连续心跳只保留最新一份，降低数据库写入压力。 */
         private Wire.ClientReport pendingReport;
+        /** 最近一份仅状态完全未变化、等待节点周期批量刷新的稳态心跳。 */
+        private Wire.ClientReport aggregatedReport;
+        /** 最近一次成功落库的报告，用于判断后续报告是否仍属稳态心跳。 */
+        private Wire.ClientReport persistedReport;
+        /** 最近一次收到的报告状态签名（忽略序号），用于区分稳态心跳与业务状态变化。 */
+        private ReportSignature latestState;
+        /** 最近一次收到的报告序号，用于忽略重复或乱序返回的旧报告。 */
+        private long latestSequence = -1L;
+        /** 最近一次收到的启动标识；序号只在同一 boot 内单调递增。 */
+        private String latestBoot;
+        /** 当前正在批量刷新中的最高稳态心跳序号，避免同一心跳被重复提交。 */
+        private long aggregatedFlushSequence;
         /** 是否已有落库任务、排队任务或重试定时器，保证同一连接最多保留一个调度。 */
         private boolean reportScheduled;
         /** 连续落库或调度失败次数，仅用于计算有界指数退避，成功落库后归零。 */
@@ -960,11 +1153,30 @@ public class Distribution implements ServerInterceptor {
          * 实例状态始终以最新序号和最新生效版本为准，被合并的旧报告无需再写库。</p>
          */
         private void offerReport(Wire.ClientReport report) {
+            ReportSignature state = ReportSignature.of(report);
             boolean submit = false;
             synchronized (reportLock) {
                 if (closed || stopped.get()) return;
+                boolean sameBoot = latestBoot == null || latestBoot.equals(report.getBoot());
+                // 同一连接内序号只增不减；重复或乱序的旧报告直接忽略，避免覆盖最新状态或重复安排刷新。
+                if (sameBoot && report.getSequence() <= latestSequence) {
+                    metrics.reportDuplicate();
+                    return;
+                }
+                boolean steady = sameBoot && latestState != null && latestState.equals(state);
+                latestBoot = report.getBoot();
+                latestState = state;
+                latestSequence = report.getSequence();
+                if (steady) {
+                    // 业务状态与上一份报告完全一致时只保存在内存，由节点周期批量刷新 seen 与 seq。
+                    aggregatedReport = report;
+                    metrics.heartbeatAggregated();
+                    return;
+                }
                 if (pendingReport != null) metrics.reportCoalesced();
                 pendingReport = report;
+                // 状态变化优先级高于尚未刷新的稳态心跳，旧心跳不再需要单独写库。
+                aggregatedReport = null;
                 if (!reportScheduled) {
                     reportScheduled = true;
                     submit = true;
@@ -1059,6 +1271,7 @@ public class Distribution implements ServerInterceptor {
                 instances.report(scope, clientIp, report);
                 synchronized (reportLock) {
                     reportFailures = 0;
+                    recordPersistedLocked(report);
                 }
             } catch (RuntimeException e) {
                 failed = true;
@@ -1097,8 +1310,60 @@ public class Distribution implements ServerInterceptor {
         private void clearReportState() {
             synchronized (reportLock) {
                 pendingReport = null;
+                aggregatedReport = null;
+                persistedReport = null;
+                latestState = null;
+                latestSequence = -1L;
+                latestBoot = null;
+                aggregatedFlushSequence = 0L;
                 reportScheduled = false;
                 reportFailures = 0;
+            }
+        }
+
+        /** 记录最新成功落库的报告，并用序号清理已被覆盖的旧稳态心跳。 */
+        private void recordPersistedLocked(Wire.ClientReport report) {
+            if (persistedReport == null || report.getSequence() > persistedReport.getSequence()) {
+                persistedReport = report;
+            }
+            if (aggregatedReport != null && aggregatedReport.getSequence() <= report.getSequence()) {
+                aggregatedReport = null;
+            }
+        }
+
+        /**
+         * 选择一份可批量刷新的稳态心跳并标记为在途。
+         *
+         * <p>只有已经落库过基线、当前心跳序号前进且业务状态相对已落库报告完全一致的报告才可批量刷新；
+         * 首次报告、新 boot、订阅变化和任意状态字段变化仍走即时持久化链路。</p>
+         */
+        Wire.ClientReport trySelectHeartbeatFlush() {
+            synchronized (reportLock) {
+                if (closed || stopped.get() || persistedReport == null || aggregatedReport == null) return null;
+                long sequence = aggregatedReport.getSequence();
+                if (sequence <= persistedReport.getSequence() || sequence <= aggregatedFlushSequence) return null;
+                if (!ReportSignature.of(aggregatedReport).equals(ReportSignature.of(persistedReport))) return null;
+                aggregatedFlushSequence = sequence;
+                return aggregatedReport;
+            }
+        }
+
+        /** 批量心跳落库成功：更新已落库基线；若 Watch 在途期间已关闭则补一次快速下线防止重新写成在线。 */
+        void heartbeatFlushSucceeded(Wire.ClientReport report) {
+            boolean closedAfterWrite;
+            synchronized (reportLock) {
+                closedAfterWrite = closed;
+                if (!closed) recordPersistedLocked(report);
+            }
+            if (closedAfterWrite && !stopped.get()) {
+                scheduleDisconnect(scope, instance, clientIp, report);
+            }
+        }
+
+        /** 批量心跳落库失败：释放在途标记，保留最新内存心跳等待下一周期重试。 */
+        void heartbeatFlushFailed(Wire.ClientReport report) {
+            synchronized (reportLock) {
+                if (aggregatedFlushSequence == report.getSequence()) aggregatedFlushSequence = 0L;
             }
         }
 
