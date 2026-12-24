@@ -25,6 +25,15 @@ public interface PresenceMapper {
             @Param("applied") long applied, @Param("seconds") int seconds, @Param("refreshSeconds") int refreshSeconds);
     void touch(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("ip") String ip, @Param("applied") long applied);
     int expire(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("ip") String ip, @Param("seconds") int seconds);
+    /**
+     * 仅当同一 IP 下不存在仍在活跃窗口内、由有效连接持有的实例会话时，才把地址从在线置为离线。
+     *
+     * <p>条件更新与实例上报事务互斥，跨分发节点并发关闭连接时也只有最后一个会话关闭的节点会完成状态转换。</p>
+     */
+    int expireIfNoActiveSession(@Param("scope") String scope, @Param("dataSetId") String dataSetId,
+            @Param("ip") String ip, @Param("seconds") int seconds);
+    /** 查询地址当前是否仍为在线状态，用于区分快速下线时的保留在线与其他情况。 */
+    int isOnline(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("ip") String ip);
     /** Only an offline address may be hidden. The conditional update serializes with heartbeats. */
     int markDeleted(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("ip") String ip);
     void log(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("ip") String ip, @Param("type") String type, @Param("reason") String reason);

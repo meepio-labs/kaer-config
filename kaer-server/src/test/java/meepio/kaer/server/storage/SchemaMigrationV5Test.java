@@ -8,9 +8,9 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import static org.junit.Assert.assertEquals;
 
-/** 验证 H2 从空库连续执行 V1 至 V5 迁移后撤销列存在、默认值正确且重复执行幂等。 */
+/** 验证 H2 从空库连续执行 V1 至 V6 迁移后新增列存在、默认值正确且重复执行幂等。 */
 public class SchemaMigrationV5Test {
-    /** 连续迁移两次，检查版本记录与 config_set、delivery_plan 的 revoked 默认值。 */
+    /** 连续迁移两次，检查版本记录、撤销列与实例连接标记默认值。 */
     @Test public void appliesRevokeColumnsAndIsIdempotent() {
         DriverManagerDataSource dataSource = new DriverManagerDataSource(
                 "jdbc:h2:mem:kaer-migration-" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1", "sa", "");
@@ -19,10 +19,17 @@ public class SchemaMigrationV5Test {
         runner.migrate();
 
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
-        assertEquals(Integer.valueOf(5),
+        assertEquals(Integer.valueOf(6),
                 jdbc.queryForObject("SELECT COUNT(*) FROM schema_migration", Integer.class));
         assertEquals(Integer.valueOf(1),
                 jdbc.queryForObject("SELECT COUNT(*) FROM schema_migration WHERE version='5'", Integer.class));
+        assertEquals(Integer.valueOf(1),
+                jdbc.queryForObject("SELECT COUNT(*) FROM schema_migration WHERE version='6'", Integer.class));
+
+        jdbc.update("INSERT INTO instance_report(scope,name,instance,boot,applied,revision,fetched,seq,error,seen) "
+                + "VALUES(?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)", "s", "n", "i", "b", 0L, 0L, 0L, 0L, "");
+        assertEquals(Boolean.TRUE, jdbc.queryForObject(
+                "SELECT connected FROM instance_report WHERE scope='s' AND name='n'", Boolean.class));
 
         jdbc.update("INSERT INTO config_set(scope,name,latest,stable,candidate,revision,percentage,paused) "
                 + "VALUES(?,?,?,?,?,?,?,?)", "s", "n", 0L, 0L, 0L, 0L, 100, false);

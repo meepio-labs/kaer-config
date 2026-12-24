@@ -759,7 +759,7 @@
       "id": 50,
       "type": "timeseries",
       "title": "实例上报与离线扫描",
-      "description": "实例上报接收、持久化、队列拒绝及过期实例离线扫描情况。",
+      "description": "实例上报接收、持久化、队列拒绝、Watch 关闭快速下线及过期实例离线扫描情况。",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -841,6 +841,31 @@
           "refId": "I",
           "expr": "sum by (instance) (rate(kaer_instance_presence_scan_failures_total{kaer_role=~\"$kaer_role\"}[1m]))",
           "legendFormat": "{{instance}} 扫描失败/秒"
+        },
+        {
+          "refId": "J",
+          "expr": "sum by (instance) (rate(kaer_instance_presence_disconnects_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 快速下线任务/秒"
+        },
+        {
+          "refId": "K",
+          "expr": "sum by (instance) (rate(kaer_instance_presence_disconnects_offline_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 快速下线离线/秒"
+        },
+        {
+          "refId": "L",
+          "expr": "sum by (instance) (rate(kaer_instance_presence_disconnects_skipped_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 共享地址保留在线/秒"
+        },
+        {
+          "refId": "M",
+          "expr": "sum by (instance) (rate(kaer_instance_presence_disconnects_failures_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 快速下线失败/秒"
+        },
+        {
+          "refId": "N",
+          "expr": "sum by (instance) (rate(kaer_instance_presence_disconnects_rejected_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 快速下线队列拒绝/秒"
         }
       ]
     },

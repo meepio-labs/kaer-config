@@ -145,6 +145,8 @@ public class Distribution implements ServerInterceptor {
     private volatile ThreadPoolExecutor dispatch;
     /** 异步持久化实例报告的有界线程池，把数据库事务从 gRPC 上行回调线程隔离。 */
     private volatile ThreadPoolExecutor reportExecutor;
+    /** 异步执行 Watch 关闭后在线状态下线的有界线程池，与常规报告持久化隔离。 */
+    private volatile ThreadPoolExecutor disconnectExecutor;
     /** 是否已经完成启动，防止重复注册 gRPC 服务。 */
     private final AtomicBoolean started = new AtomicBoolean();
     /** 服务是否已经进入关闭流程；关闭后拒绝新的调度和发送。 */
@@ -182,6 +184,10 @@ public class Distribution implements ServerInterceptor {
     @Value("${kaer.distribution.report-retry-base-ms:1000}") long reportRetryBaseMillis = 1000;
     /** 实例报告落库失败后的最大重试延迟毫秒，避免长期故障时无限拉长恢复时间或形成忙循环。 */
     @Value("${kaer.distribution.report-retry-max-ms:30000}") long reportRetryMaxMillis = 30000;
+    /** Watch 关闭后快速下线的异步线程数，避免关闭回调或空闲扫描线程直接写数据库。 */
+    @Value("${kaer.distribution.disconnect-threads:2}") int disconnectThreads = 2;
+    /** Watch 关闭快速下线的队列容量；队列满时放弃快速下线并由活跃窗口超时扫描兜底。 */
+    @Value("${kaer.distribution.disconnect-queue:4096}") int disconnectQueueCapacity = 4096;
     /** Watch 应用层空闲超时毫秒；客户端每 10 秒发送一次完整报告，<=0 时关闭空闲清理。 */
     @Value("${kaer.distribution.watch-idle-ms:90000}") long watchIdleMillis = 90000;
     /** Watch 空闲巡检间隔毫秒；实际间隔不会超过空闲超时的三分之一，避免清理延迟过大。 */
@@ -250,6 +256,17 @@ public class Distribution implements ServerInterceptor {
         };
         reportExecutor = new ThreadPoolExecutor(reportWorkers, reportWorkers, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<Runnable>(reportQueueSize), reportThreadFactory, new ThreadPoolExecutor.AbortPolicy());
+        // 连接关闭后的快速下线使用独立有界线程池，避免大批连接断开时与常规报告持久化互相阻塞。
+        int disconnectWorkers = Math.max(1, disconnectThreads);
+        int disconnectQueueSize = Math.max(1, disconnectQueueCapacity);
+        final AtomicInteger disconnectThreadNumber = new AtomicInteger();
+        ThreadFactory disconnectThreadFactory = runnable -> {
+            Thread thread = new Thread(runnable, "kaer-distribution-disconnect-" + disconnectThreadNumber.incrementAndGet());
+            thread.setDaemon(true);
+            return thread;
+        };
+        disconnectExecutor = new ThreadPoolExecutor(disconnectWorkers, disconnectWorkers, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<Runnable>(disconnectQueueSize), disconnectThreadFactory, new ThreadPoolExecutor.AbortPolicy());
         ServerServiceDefinition service = ServerServiceDefinition.builder(Rpc.SERVICE)
                 .addMethod(Rpc.WATCH, ServerCalls.asyncBidiStreamingCall(this::watch))
                 .addMethod(Rpc.FETCH, ServerCalls.asyncUnaryCall(this::fetch))
@@ -307,6 +324,16 @@ public class Distribution implements ServerInterceptor {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 reports.shutdownNow();
+            }
+        }
+        ThreadPoolExecutor disconnects = disconnectExecutor;
+        if (disconnects != null) {
+            disconnects.shutdown();
+            try {
+                if (!disconnects.awaitTermination(1, TimeUnit.SECONDS)) disconnects.shutdownNow();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                disconnects.shutdownNow();
             }
         }
         metrics.setDispatchQueue(0);
@@ -745,10 +772,12 @@ public class Distribution implements ServerInterceptor {
      */
     private boolean removeWatch(Watch watch) {
         List<String> subscriptions;
+        Wire.ClientReport lastReport;
         synchronized (watch) {
             if (watch.closed) return false;
             watch.closed = true;
             subscriptions = new ArrayList<>(watch.subscribed);
+            lastReport = watch.last;
             int beforePending = watch.pending.size();
             watch.subscribed.clear();
             watch.pending.clear();
@@ -763,8 +792,41 @@ public class Distribution implements ServerInterceptor {
         watches.remove(watch);
         for (String dataSetId : subscriptions) unregister(watch, dataSetId);
         metrics.subscriptionsRemoved(subscriptions.size());
+        if (!stopped.get()) scheduleDisconnect(watch.scope, watch.instance, watch.clientIp, lastReport);
         metrics.watchClosed();
         return true;
+    }
+
+    /**
+     * 把 Watch 关闭后的快速下线提交到独立线程池。
+     *
+     * <p>关闭回调只做内存清理和任务投递，不在 gRPC 回调或扫描线程内等待数据库；队列满时放弃本次快速下线，
+     * 由活跃窗口超时扫描兜底，避免连接风暴期间阻塞其它连接的生命周期处理。</p>
+     */
+    private void scheduleDisconnect(String scope, String instance, String clientIp, Wire.ClientReport report) {
+        if (stopped.get() || report == null || report.getSubscriptionsCount() == 0) return;
+        List<String> dataSetIds = new ArrayList<>(report.getSubscriptionsCount());
+        for (Wire.Subscription sub : report.getSubscriptionsList()) dataSetIds.add(sub.getDataSetId());
+        ThreadPoolExecutor pool = disconnectExecutor;
+        if (pool == null) {
+            metrics.presenceDisconnectRejected();
+            return;
+        }
+        final String boot = report.getBoot();
+        final long sequence = report.getSequence();
+        try {
+            pool.execute(() -> {
+                if (stopped.get()) return;
+                try {
+                    instances.disconnect(scope, clientIp, instance, boot, sequence, dataSetIds);
+                } catch (RuntimeException e) {
+                    metrics.presenceDisconnectFailed();
+                    LOG.warn("failed to mark instance disconnected for {}/{}", scope, instance, e);
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            metrics.presenceDisconnectRejected();
+        }
     }
 
     /** 单个目标发送结果，用于决定继续处理当前批、等待下一轮还是结束连接。 */
@@ -847,12 +909,11 @@ public class Distribution implements ServerInterceptor {
                 return;
             }
             lastActivityNanos = System.nanoTime();
-            // 格式校验通过后先进入异步持久化槽，gRPC 上行回调线程不再等待数据库事务提交。
-            offerReport(report);
             List<String> added = new ArrayList<>();
             List<String> removed = new ArrayList<>();
             synchronized (this) {
                 if (closed) return;
+                // 先记录最近报告再提交持久化，确保并发关闭时捕获的下线序号不会落后于已经落库的报告。
                 last = report;
                 Set<String> next = new LinkedHashSet<>();
                 for (Wire.Subscription sub : report.getSubscriptionsList()) next.add(sub.getDataSetId());
@@ -871,6 +932,8 @@ public class Distribution implements ServerInterceptor {
                 pendingChanged(beforePending);
                 if (!added.isEmpty()) wakeAgain.set(true);
             }
+            // 格式校验通过后进入异步持久化槽，gRPC 上行回调线程不再等待数据库事务提交。
+            offerReport(report);
             if (!added.isEmpty()) metrics.subscriptionsAdded(added.size());
             if (!removed.isEmpty()) metrics.subscriptionsRemoved(removed.size());
             if (!added.isEmpty() || hasPending()) requestOrQueue();
@@ -1001,6 +1064,11 @@ public class Distribution implements ServerInterceptor {
                 failed = true;
                 metrics.reportPersistFailed();
                 LOG.warn("failed to persist instance report for {}/{}", scope, instance, e);
+            }
+            if (!failed && !stopped.get() && closed) {
+                // 关闭任务可能先于在途报告落库执行，这里在报告提交后再补一次条件下线，
+                // 避免旧报告在连接关闭后把会话重新写回在线状态。
+                scheduleDisconnect(scope, instance, clientIp, report);
             }
             boolean submitNext = false;
             boolean retry = false;

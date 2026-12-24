@@ -31,6 +31,15 @@
     online=true,deleted=false,last_applied=#{applied},seen=CURRENT_TIMESTAMP WHERE scope=#{scope} AND name=#{dataSetId} AND ip=#{ip}</update>
   <update id="expire">UPDATE subscription_ip SET online=false,changed_at=CURRENT_TIMESTAMP
     WHERE scope=#{scope} AND name=#{dataSetId} AND ip=#{ip} AND online=true AND seen &lt; TIMESTAMPADD(SECOND,-#{seconds},CURRENT_TIMESTAMP)</update>
+  <!-- 连接关闭后的快速下线：只有该 IP 对该配置集已无有效连接持有的活跃会话时才切换为离线。 -->
+  <update id="expireIfNoActiveSession">UPDATE subscription_ip SET online=false,changed_at=CURRENT_TIMESTAMP
+    WHERE scope=#{scope} AND name=#{dataSetId} AND ip=#{ip} AND online=true
+      AND NOT EXISTS (SELECT 1 FROM instance_report r
+        WHERE r.scope=#{scope} AND r.name=#{dataSetId} AND r.client_ip=#{ip}
+          AND r.connected=true
+          AND r.seen &gt;= TIMESTAMPADD(SECOND,-#{seconds},CURRENT_TIMESTAMP))</update>
+  <select id="isOnline" resultType="int">SELECT COUNT(*) FROM subscription_ip
+    WHERE scope=#{scope} AND name=#{dataSetId} AND ip=#{ip} AND online=true</select>
   <update id="markDeleted">UPDATE subscription_ip SET deleted=true,changed_at=CURRENT_TIMESTAMP
     WHERE scope=#{scope} AND name=#{dataSetId} AND ip=#{ip} AND online=false AND deleted=false</update>
   <insert id="log">INSERT INTO subscription_ip_event(scope,name,ip,event_type,reason) VALUES(#{scope},#{dataSetId},#{ip},#{type},#{reason})</insert>
