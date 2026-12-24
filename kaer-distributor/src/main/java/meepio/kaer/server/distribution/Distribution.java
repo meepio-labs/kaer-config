@@ -82,6 +82,8 @@ public class Distribution implements ServerInterceptor {
     private static final Context.Key<Boolean> ACCEPTS_GZIP = Context.key("accepts-gzip");
     /** gRPC 内置的 Gzip 压缩器名称。 */
     private static final String GZIP = "gzip";
+    /** 变更通知抖动桶数量；固定分桶后每条连接只入桶一次，不再为每条连接创建独立延迟任务。 */
+    private static final int NOTIFY_JITTER_BUCKETS = 16;
 
     /** 本机仍在服务的订阅流，用于定向刷新订阅索引和全量核对。 */
     private final Set<Watch> watches = ConcurrentHashMap.newKeySet();
@@ -89,6 +91,8 @@ public class Distribution implements ServerInterceptor {
     private final Map<String, Set<Watch>> subscribers = new ConcurrentHashMap<>();
     /** 分发线程池满时暂存待刷新连接的重试队列，由轮询线程每轮限量消费形成背压。 */
     private final ConcurrentLinkedQueue<Watch> retryQueue = new ConcurrentLinkedQueue<>();
+    /** 重试队列当前长度，由入队和出队路径维护，避免轮询线程对 ConcurrentLinkedQueue 做 O(n) 遍历计数。 */
+    private final AtomicInteger retryQueueSize = new AtomicInteger();
     /** 重试队列去重集合，确保同一条连接最多排队一次，避免重复占用队列容量。 */
     private final Set<Watch> retryQueued = ConcurrentHashMap.newKeySet();
     /** 滚动全量核对待处理的配置集订阅键队列，每轮只消费有限数量，同一配置集的所有连接共享一次核对。 */
@@ -110,16 +114,24 @@ public class Distribution implements ServerInterceptor {
     /** 按工作空间和配置集缓存稳定版、灰度版和站点代次，供 Watch 下发与 GetSnapshot 目标校验共享。 */
     private final TargetPlanCache plans;
     /**
-     * 变更通知抖动调度器。
+     * 变更通知抖动分桶。
      *
-     * <p>使用独立单线程只承担“延迟提交到分发线程池”的轻量任务，不在轮询或分发线程内 sleep。
-     * 每个连接仍受 Watch.scheduled 约束，同一连接在抖动等待期间只会保留一个待执行提交，避免变更密集时排队膨胀。</p>
+     * <p>启用抖动时，连接按随机桶下标进入对应队列；调度线程按固定节拍轮转排空一个桶并提交分发线程池。
+     * 这样海量连接收到同一次变更时只产生固定数量的调度节拍，不再为每条连接创建独立的延迟任务。</p>
      */
     private final ScheduledExecutorService notifyJitterScheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
         Thread thread = new Thread(runnable, "kaer-distribution-notify-jitter");
         thread.setDaemon(true);
         return thread;
     });
+    /** 通知抖动桶，桶内连接在对应节拍被批量提交到分发线程池。 */
+    private final List<ConcurrentLinkedQueue<Watch>> notifyBuckets = createNotifyBuckets();
+    /** 轮转排空通知桶的游标，只由通知抖动调度线程推进。 */
+    private final AtomicInteger notifyBucketCursor = new AtomicInteger();
+    /** 每个通知桶的节拍跨度毫秒，启动时按 notify-jitter-ms 均分计算。 */
+    private volatile long notifyBucketTickMillis = 1L;
+    /** 通知抖动分桶调度是否已启动；未启动或关闭抖动时立即提交，避免连接滞留在无人消费的桶中。 */
+    private volatile boolean notifyJitterEnabled;
     /**
      * 实例报告落库失败后的退避调度器。
      *
@@ -270,6 +282,13 @@ public class Distribution implements ServerInterceptor {
         this.watchSessions = watchSessions;
     }
 
+    /** 创建固定数量的通知抖动桶；每个桶只存放待提交连接引用，不持有额外定时任务。 */
+    private static List<ConcurrentLinkedQueue<Watch>> createNotifyBuckets() {
+        List<ConcurrentLinkedQueue<Watch>> buckets = new ArrayList<>(NOTIFY_JITTER_BUCKETS);
+        for (int i = 0; i < NOTIFY_JITTER_BUCKETS; i++) buckets.add(new ConcurrentLinkedQueue<>());
+        return Collections.unmodifiableList(buckets);
+    }
+
     /** 注册 Watch、GetSnapshot 及拦截器，启动 Netty，并周期检查活跃流的目标。 */
     @PostConstruct
     public void start() throws Exception {
@@ -342,6 +361,14 @@ public class Distribution implements ServerInterceptor {
         long heartbeatFlush = heartbeatFlushPeriodMillis;
         heartbeatFlushScheduler.scheduleWithFixedDelay(this::runHeartbeatFlushSchedule,
                 heartbeatFlush, heartbeatFlush, TimeUnit.MILLISECONDS);
+        // 变更通知抖动改为固定分桶批量提交：按抖动窗口均分节拍，每个节拍只排空一个桶。
+        if (notifyJitterMillis > 0) {
+            notifyBucketTickMillis = Math.max(1L,
+                    (notifyJitterMillis + NOTIFY_JITTER_BUCKETS - 1) / NOTIFY_JITTER_BUCKETS);
+            notifyJitterEnabled = true;
+            notifyJitterScheduler.scheduleWithFixedDelay(this::drainNotifyBucket,
+                    notifyBucketTickMillis, notifyBucketTickMillis, TimeUnit.MILLISECONDS);
+        }
         // 分发轮询调度已启动，健康检查据此启用分发鲜度判定并开始计算启动宽限窗口。
         metrics.distributionStarted();
     }
@@ -359,6 +386,7 @@ public class Distribution implements ServerInterceptor {
         access.removeRevocationListener(revocationListener);
         changeBus.unsubscribe(changeListener);
         timer.shutdownNow();
+        notifyJitterEnabled = false;
         notifyJitterScheduler.shutdownNow();
         reportRetryScheduler.shutdownNow();
         watchIdleScheduler.shutdownNow();
@@ -371,7 +399,9 @@ public class Distribution implements ServerInterceptor {
         Server currentServer = server;
         if (currentServer != null) currentServer.shutdownNow();
         retryQueue.clear();
+        retryQueueSize.set(0);
         retryQueued.clear();
+        for (ConcurrentLinkedQueue<Watch> bucket : notifyBuckets) bucket.clear();
         reconcileQueue.clear();
         reconcileQueueSize.set(0);
         activeScopes.clear();
@@ -901,31 +931,67 @@ public class Distribution implements ServerInterceptor {
         }
     }
 
-    /** 从背压重试队列取出有限数量连接重新提交分发，仍未成功提交的连接会再次回到队尾。 */
+    /**
+     * 按固定节拍轮转排空一个通知抖动桶。
+     *
+     * <p>桶内连接在入桶前已经占用 Watch.scheduled 槽位，这里逐条提交到分发线程池；被线程池拒绝的连接
+     * 进入背压重试队列，由轮询线程按可用容量继续消费，不会留在桶内成为忙循环。</p>
+     */
+    private void drainNotifyBucket() {
+        if (stopped.get()) return;
+        int index = Math.floorMod(notifyBucketCursor.getAndIncrement(), notifyBuckets.size());
+        ConcurrentLinkedQueue<Watch> bucket = notifyBuckets.get(index);
+        Watch watch;
+        while (!stopped.get() && (watch = bucket.poll()) != null) {
+            watch.submitJitteredDispatch();
+        }
+    }
+
+    /**
+     * 从背压重试队列取出连接重新提交分发，仍未成功提交的连接会再次回到队尾。
+     *
+     * <p>基础批量由 retry-batch-size 控制；当分发队列仍有较多余量时按剩余容量放大本轮处理量，
+     * 让线程池从瞬时满载恢复后快速追平积压，而不是固定按 retry-batch-size 缓慢消化。</p>
+     */
     private void drainRetryBatch() {
-        int limit = Math.max(1, retryBatchSize);
+        if (stopped.get()) return;
+        int baseLimit = Math.max(1, retryBatchSize);
+        int limit = baseLimit;
+        ThreadPoolExecutor pool = dispatch;
+        if (pool != null) {
+            int capacity = Math.max(1, dispatchQueueCapacity);
+            int remaining = Math.max(0, capacity - pool.getQueue().size());
+            limit = Math.min(capacity, Math.max(baseLimit, remaining));
+        }
         for (int i = 0; i < limit && !stopped.get(); i++) {
             Watch watch = retryQueue.poll();
             if (watch == null) return;
             retryQueued.remove(watch);
+            metrics.setRetryQueue(retryQueueSize.decrementAndGet());
             // 连接已关闭或 pending 已被其他路径处理时无需再次提交。
             if (!watches.contains(watch) || !watch.hasPending()) continue;
-            watch.requestOrQueue();
+            DispatchResult result = watch.requestDispatch(false);
+            if (result == DispatchResult.REJECTED) {
+                // 线程池仍然满载时立即结束本轮，避免继续出队后再次被拒绝形成空扫描。
+                enqueueRetry(watch);
+                return;
+            }
         }
     }
 
     /** 把因线程池满被拒绝的连接加入重试队列，同一连接最多保留一个排队引用。 */
     private void enqueueRetry(Watch watch) {
         if (stopped.get() || !retryQueued.add(watch)) return;
+        retryQueueSize.incrementAndGet();
         retryQueue.offer(watch);
-        metrics.setRetryQueue(retryQueue.size());
+        metrics.setRetryQueue(retryQueueSize.get());
     }
 
     /** 以常数时间刷新调度队列、重试队列、全量核对队列和变更游标仪表，不再每秒全量遍历在线连接。 */
     private void updateSchedulerMetrics() {
         ThreadPoolExecutor pool = dispatch;
         metrics.setDispatchQueue(pool == null ? 0 : pool.getQueue().size());
-        metrics.setRetryQueue(retryQueue.size());
+        metrics.setRetryQueue(retryQueueSize.get());
         metrics.setReconcileQueue(reconcileQueueSize.get());
         metrics.setChangeCursor(changeCursor);
     }
@@ -1565,51 +1631,28 @@ public class Distribution implements ServerInterceptor {
         }
 
         /**
-         * 计算一次变更驱动的通知延迟。
-         *
-         * <p>关闭抖动时返回 0；启用时返回 [1, notifyJitterMillis] 内的随机毫秒数，确保分布覆盖完整窗口，
-         * 同时避免随机到 0 后与“关闭抖动”语义混淆。这里只生成延迟值，不阻塞任何线程。</p>
-         */
-        private long notifyDelayMillis() {
-            long max = notifyJitterMillis;
-            if (max <= 0) return 0L;
-            return ThreadLocalRandom.current().nextLong(max) + 1L;
-        }
-
-        /**
          * 请求异步分发一次。
          *
          * <p>每条连接最多只有一个排队或执行中的任务；返回结果明确区分已提交、已在执行、
-         * 线程池拒绝和服务已停止，调用方据此决定是否进入背压重试队列。</p>
+         * 线程池拒绝和服务已停止，调用方据此决定是否进入背压重试队列。启用抖动时只需把连接放入
+         * 随机抖动桶，由调度线程按固定节拍批量提交，避免海量连接各自创建延迟任务。</p>
          *
          * @param jittered 是否在提交分发线程池前增加随机抖动；仅变更驱动路径使用
          */
         private DispatchResult requestDispatch(boolean jittered) {
             if (stopped.get()) return DispatchResult.STOPPED;
             if (!scheduled.compareAndSet(false, true)) return DispatchResult.ALREADY_SCHEDULED;
-            if (jittered) {
-                long delay = notifyDelayMillis();
-                if (delay > 0) {
-                    try {
-                        notifyJitterScheduler.schedule(this::submitJitteredDispatch, delay, TimeUnit.MILLISECONDS);
-                        metrics.notificationJittered(delay);
-                        return DispatchResult.SUBMITTED;
-                    } catch (RejectedExecutionException e) {
-                        if (stopped.get()) {
-                            // 停止流程中不会有延迟任务执行，此处必须释放 scheduled 槽位后返回停止状态。
-                            scheduled.set(false);
-                            return DispatchResult.STOPPED;
-                        }
-                        // 极端情况下延迟调度器不可用但分发池仍可用，降级为立即提交以保证配置仍能刷新。
-                        // 此时继续持有 scheduled=true，由 dispatchOnce 的 finally 统一释放，避免并发提交同一连接。
-                        return submitDispatch();
-                    }
-                }
+            if (jittered && notifyJitterEnabled) {
+                int bucketIndex = ThreadLocalRandom.current().nextInt(notifyBuckets.size());
+                notifyBuckets.get(bucketIndex).offer(this);
+                // 指标记录桶对应节拍的估算等待时间，用于观察抖动窗口是否生效。
+                metrics.notificationJittered(Math.max(1L, (bucketIndex + 1L) * notifyBucketTickMillis));
+                return DispatchResult.SUBMITTED;
             }
             return submitDispatch();
         }
 
-        /** 延迟到期后把已占用 scheduled 槽位的连接提交到真实分发线程池。 */
+        /** 桶节拍到期后把已占用 scheduled 槽位的连接提交到真实分发线程池。 */
         private void submitJitteredDispatch() {
             if (stopped.get()) {
                 scheduled.set(false);
