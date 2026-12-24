@@ -208,7 +208,8 @@ public class TargetPlanCache {
         TargetPlanRow row = releases.targetPlan(scope, dataSetId);
         if (row == null) return null;
         Set<String> ips = Collections.emptySet();
-        if (row.candidate > 0 && row.percentage == 0) {
+        // 撤销计划固定投递墓碑，与灰度名单无关，不再额外查询候选名单。
+        if (!row.revoked && row.candidate > 0 && row.percentage == 0) {
             List<String> addresses = "DELIVERY".equals(row.source)
                     ? releases.deliveryIps(scope, dataSetId, row.revision)
                     : releases.grayIps(scope, dataSetId, row.candidate);

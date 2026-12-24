@@ -1,6 +1,7 @@
 package meepio.kaer.server.release;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import meepio.kaer.protocol.Wire;
 import meepio.kaer.server.observability.KaerMetrics;
 import meepio.kaer.storage.mapper.ReleaseMapper;
 import meepio.kaer.storage.model.TargetPlanRow;
@@ -223,5 +224,21 @@ public class TargetPlanCacheTest {
         assertSame(recovered, cache.get("a/orders/prod", "orders"));
         assertEquals(2, fixture.planCalls.get());
         assertEquals(1.0, registry.get("kaer.distribution.plan.cache.hits").counter().count(), 0.0);
+    }
+
+    /** 数据库查询返回的撤销标记必须透传到缓存计划，并让所有实例读取到墓碑目标。 */
+    @Test public void cachesRevokedPlanFlag() {
+        Fixture fixture = new Fixture();
+        TargetPlanRow row = configRow();
+        row.revoked = true;
+        fixture.row.set(row);
+        TargetPlanCache cache = new TargetPlanCache(mapper(fixture), new KaerMetrics(new SimpleMeterRegistry()));
+        TargetPlan plan = cache.get("a/orders/prod", "orders");
+        assertTrue(plan.revoked);
+        Wire.Target target = plan.target("instance-a", "127.0.0.1");
+        assertTrue(target.getRevoked());
+        assertEquals(0L, target.getVersion());
+        assertEquals(4L, target.getRevision());
+        assertEquals(0, fixture.grayIpCalls.get());
     }
 }

@@ -43,6 +43,8 @@ message Target {
   string sha256 = 4;
   // 人工接管后的发布代次；仅在同一代次内比较修订。
   int64 generation = 5;
+  // 配置集已被撤销。为 true 时 version 与 sha256 为空，客户端必须清除内存快照并写入本地墓碑。
+  bool revoked = 6;
 }
 // 一个配置集的完整快照，也作为 SDK 的本地缓存格式。
 message Snapshot {

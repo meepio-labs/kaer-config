@@ -80,3 +80,9 @@ fieldset{margin:0;padding:0;border:0;min-width:0;display:grid;gap:14px}.row:empt
 .field-ok{color:#23704a;font-weight:550}
 .field-actions{display:flex;justify-content:flex-end;gap:10px;padding:14px 28px 18px;border-top:1px solid var(--line);background:#fff;flex:none}
 @media(max-width:680px){.field-editor-head{padding:18px 18px 13px}.field-editor-body{padding:16px 18px}.field-actions{padding:12px 18px 16px}.code-editor-shell{height:clamp(200px,34vh,300px);min-height:200px}.code-editor-gutter{width:42px}.value-heading{align-items:flex-start;flex-direction:column}.value-actions{width:100%}}
+
+/* 配置集撤销状态与危险操作。 */
+.revoked-badge{display:inline-block;margin-left:8px;padding:1px 6px;border-radius:4px;background:#ffe4e2;color:#963735;font-weight:600}
+.catalog button.revoked span{color:#a22e32}
+.danger-button{color:#9d2b32;background:#fff1f1;border-color:#eababe}
+.danger-button:hover:not(:disabled){color:#852028;border-color:#cc707a}

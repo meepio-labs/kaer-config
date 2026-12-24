@@ -1,6 +1,8 @@
 package meepio.kaer.server.site;
 
 import io.micrometer.core.instrument.MeterRegistry;
+import meepio.kaer.protocol.Targets;
+import meepio.kaer.protocol.Wire;
 import meepio.kaer.server.KaerServer;
 import meepio.kaer.server.observability.NodeHealth;
 import meepio.kaer.server.release.ReleaseCommand;
@@ -39,6 +41,16 @@ public class ReplicationRecoveryTest {
         command.reason = "replication-recovery";
         command.action = "publish";
         command.content = "timeout=" + value;
+        return command;
+    }
+
+    /** 生成全量撤销命令，验证撤销墓碑同样进入跨机房复制日志并按序重放。 */
+    private static ReleaseCommand revoke(long baseRevision) {
+        ReleaseCommand command = new ReleaseCommand();
+        command.requestId = UUID.randomUUID().toString();
+        command.expectedRevision = baseRevision;
+        command.reason = "replication-recovery";
+        command.action = "revoke";
         return command;
     }
 
@@ -83,6 +95,7 @@ public class ReplicationRecoveryTest {
             source.change(SCOPE, "orders", publish(0, "one"));
             source.change(SCOPE, "orders", publish(1, "two"));
             source.change(SCOPE, "orders", publish(2, "three"));
+            source.change(SCOPE, "orders", revoke(3));
 
             SpringApplication replicaApp = new SpringApplication(KaerServer.class);
             replicaApp.setWebApplicationType(WebApplicationType.NONE);
@@ -130,11 +143,14 @@ public class ReplicationRecoveryTest {
                         registry.get("kaer.replication.syncs").counter().count(), 0.0);
                 assertEquals(syncFailures + 1.0,
                         registry.get("kaer.replication.sync.failures").counter().count(), 0.0);
-                assertEquals(3.0, registry.get("kaer.replication.events.replayed").counter().count(), 0.0);
-                // lag 表示本轮同步开始前观测到的最大修订落后量，本次追平了 3 个修订。
-                assertEquals(3.0, registry.get("kaer.replication.lag").gauge().value(), 0.0);
+                assertEquals(4.0, registry.get("kaer.replication.events.replayed").counter().count(), 0.0);
+                // lag 表示本轮同步开始前观测到的最大修订落后量，本次追平了 4 个修订（含撤销）。
+                assertEquals(4.0, registry.get("kaer.replication.lag").gauge().value(), 0.0);
                 assertEquals(primary.getBean(SnapshotService.class).target(SCOPE, "orders", "instance-a"),
                         replicaStore.target(SCOPE, "orders", "instance-a"));
+                Wire.Target replicated = replicaStore.target(SCOPE, "orders", "instance-a");
+                assertTrue(Targets.isRevoked(replicated));
+                assertEquals(0L, replicated.getVersion());
 
                 // 追平后立即再同步一轮，没有新增修订时观测落后量应归零。
                 replication.sync();

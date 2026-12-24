@@ -35,6 +35,8 @@ public final class TargetPlan {
     public final String candidateDigest;
     /** IP 灰度名单，仅在候选版本存在且按 IP 灰度时非空。 */
     public final Set<String> grayIps;
+    /** 配置集是否已撤销；撤销后目标固定为空内容墓碑。 */
+    public final boolean revoked;
 
     /** 使用数据库读取的计划行和灰度 IP 构造不可变视图。 */
     public TargetPlan(String scope, String dataSetId, TargetPlanRow row, Set<String> grayIps) {
@@ -48,6 +50,7 @@ public final class TargetPlan {
         this.percentage = row.percentage;
         this.stableDigest = row.stableDigest;
         this.candidateDigest = row.candidateDigest;
+        this.revoked = row.revoked;
         this.grayIps = grayIps == null || grayIps.isEmpty()
                 ? Collections.<String>emptySet()
                 : Collections.unmodifiableSet(grayIps);
@@ -66,6 +69,17 @@ public final class TargetPlan {
      * 与数据库按目标版本关联快照失败时不返回目标的行为保持一致。</p>
      */
     public Wire.Target target(String instance, String clientIp) {
+        // 撤销目标没有正文，版本和摘要固定为空；仍携带计划修订供客户端比较与去重。
+        if (revoked) {
+            return Wire.Target.newBuilder()
+                    .setDataSetId(dataSetId)
+                    .setGeneration(generation)
+                    .setRevision(revision)
+                    .setVersion(0)
+                    .setSha256("")
+                    .setRevoked(true)
+                    .build();
+        }
         int bucket = bucket(scope, dataSetId, instance);
         boolean candidateHit = candidate > 0
                 && (percentage > bucket || (percentage == 0 && clientIp != null && grayIps.contains(clientIp)));
@@ -78,6 +92,7 @@ public final class TargetPlan {
                 .setRevision(revision)
                 .setVersion(version)
                 .setSha256(digest)
+                .setRevoked(false)
                 .build();
     }
 }

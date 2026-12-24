@@ -63,6 +63,10 @@ public final class KaerClient implements AutoCloseable {
         final NotificationBatch batch = new NotificationBatch();
         ConfigHealth.LoadState load = ConfigHealth.LoadState.WAITING;
         long loads, failures, timeouts, notificationFailures, notified, failedVersion;
+        /** 是否已安装普通快照或撤销状态；版本 0 无法单独区分未安装与撤销。 */
+        boolean installed;
+        /** 版本 0 的撤销通知是否已经成功完成。 */
+        boolean notifiedRevoked;
         Map<String,String> lastDelivered;
         int pendingBaselines;
         String notifyError = "";
@@ -70,19 +74,27 @@ public final class KaerClient implements AutoCloseable {
 
     synchronized ConfigHealth health(String id) {
         Progress p = progress.get(id);
-        return new ConfigHealth(p.load, requiredDataSetIds.contains(id), connectionState,
-                errors.getOrDefault(id, ""), installedVersion(id), p.notified, p.failedVersion,
+        Wire.Target target = active.get(id);
+        boolean revoked = target != null && target.getRevoked();
+        return new ConfigHealth(p.load, requiredDataSetIds.contains(id), p.installed, revoked, p.notifiedRevoked,
+                connectionState, errors.getOrDefault(id, ""), installedVersion(id), p.notified, p.failedVersion,
                 p.notifyError, p.loads, p.failures, p.timeouts, p.notificationFailures,
                 notificationPending(id, p));
     }
 
     /** 在客户端锁内同时读取注册基线计数和最近已投递的快照。 */
     private boolean notificationPending(String id, Progress p) {
-        return p.pendingBaselines > 0 || p.lastDelivered != values.get(id);
+        return p.pendingBaselines > 0 || !Objects.equals(p.lastDelivered, values.get(id));
     }
 
     private long installedVersion(String id) {
         return active.getOrDefault(id, Wire.Target.getDefaultInstance()).getVersion();
+    }
+
+    /** 返回配置集当前是否处于服务端撤销状态。 */
+    synchronized boolean isRevoked(String id) {
+        Wire.Target target = active.get(id);
+        return target != null && target.getRevoked();
     }
 
     synchronized void retryNotifications(String id) {
@@ -100,7 +112,13 @@ public final class KaerClient implements AutoCloseable {
         p.notificationFailures = p.batch.failures;
         p.notifyError = failure == null ? "" : failure.error;
         p.failedVersion = failure == null ? 0 : failure.version;
-        if (failure == null) p.notified = version;
+        if (failure == null) {
+            p.notified = version;
+            // 版本 0 只可能来自撤销状态；普通快照最小版本为 1。
+            p.notifiedRevoked = version == 0 && isRevoked(id);
+        } else {
+            p.notifiedRevoked = false;
+        }
         report();
     }
 
@@ -308,7 +326,8 @@ public final class KaerClient implements AutoCloseable {
                     try {
                         apply(cache.read(dataSetId, maxCacheAgeMillis), true);
                     } catch (IOException failure) {
-                        loadFailed(dataSetId, "CACHE_REJECTED");
+                        loadFailed(dataSetId, failure instanceof SnapshotCache.RevokedException
+                                ? "CACHE_REVOKED" : "CACHE_REJECTED");
                         throw new IllegalStateException("cannot recover " + dataSetId, failure);
                     }
                 }
@@ -445,6 +464,49 @@ public final class KaerClient implements AutoCloseable {
             report();
             return;
         }
+        // 撤销目标不携带配置正文，必须直接安装空快照和本地墓碑，不能进入 GetSnapshot 流程。
+        if (Targets.isRevoked(t)) {
+            if (existing != null && Targets.sameDelivery(existing, t)) {
+                // 若连接切换期间先收到滞后目标，健康状态可能已被短暂标为失败；
+                // 收到与本地墓碑相同的当前目标时恢复为 REVOKED，避免状态永久停在失败。
+                boolean retryTombstone;
+                synchronized (this) {
+                    if (closed) return;
+                    retryTombstone = "TOMBSTONE_FAILED".equals(errors.get(dataSetId));
+                }
+                // 此前墓碑落盘失败时，重复收到当前撤销目标需要重试持久化，不能只清掉错误标记。
+                boolean tombstoneSaved = true;
+                if (retryTombstone) {
+                    try {
+                        cache.revoke(dataSetId, t);
+                    } catch (IOException failure) {
+                        tombstoneSaved = false;
+                    }
+                }
+                synchronized (this) {
+                    if (closed) return;
+                    Progress p = progress.get(dataSetId);
+                    boolean changed = false;
+                    if (p.load != ConfigHealth.LoadState.REVOKED) {
+                        p.load = ConfigHealth.LoadState.REVOKED;
+                        p.installed = true;
+                        changed = true;
+                    }
+                    if (retryTombstone) {
+                        if (tombstoneSaved) errors.remove(dataSetId);
+                        else errors.put(dataSetId, "TOMBSTONE_FAILED");
+                        changed = true;
+                    } else if ("STALE_TARGET".equals(errors.get(dataSetId))) {
+                        errors.remove(dataSetId);
+                        changed = true;
+                    }
+                    if (changed) report();
+                }
+                return;
+            }
+            installRevocation(dataSetId, t);
+            return;
+        }
         // 已装入快照与目标摘要相同时，正文内容完全一致。此时只采纳新的目标元数据，
         // 跳过 GetSnapshot 网络拉取，也不重新解析配置或触发业务变更通知。
         if (values.containsKey(dataSetId) && Targets.sameContent(existing, t)) {
@@ -467,9 +529,8 @@ public final class KaerClient implements AutoCloseable {
     /** 比较代次和计划修订，判断候选目标是否比当前基线更旧。 */
     private static boolean isOlderTarget(Wire.Target candidate, Wire.Target baseline) {
         if (candidate == null || baseline == null) return false;
-        if (candidate.getGeneration() != baseline.getGeneration())
-            return candidate.getGeneration() < baseline.getGeneration();
-        return candidate.getRevision() < baseline.getRevision();
+        // 站点代次和计划修订决定新旧；同代同修订时撤销墓碑优先于普通快照。
+        return SnapshotCache.compareTarget(candidate, baseline) < 0;
     }
 
     /** 把单集快照拉取提交到有界线程池，捕获当前连接代次和通道供后台线程只读使用。 */
@@ -523,8 +584,9 @@ public final class KaerClient implements AutoCloseable {
      */
     private void completeFetch(long generation, String dataSetId, Wire.Target requested, FetchResult result) {
         if (closed || generation != epoch) return;
-        Wire.Target currentInFlight = inFlightFetches.remove(dataSetId);
+        Wire.Target currentInFlight = inFlightFetches.get(dataSetId);
         if (!requested.equals(currentInFlight)) return;
+        inFlightFetches.remove(dataSetId);
         if (!result.success) {
             Status.Code code = result.status.getCode();
             if (isConnectionFetchFailure(code)) {
@@ -643,12 +705,13 @@ public final class KaerClient implements AutoCloseable {
      * 就无需重复拉取和解析整集配置。这里仅推进目标与上报状态，不替换业务快照视图。</p>
      */
     private synchronized void adoptTarget(String dataSetId, Wire.Target target) {
-        if (closed) return;
+        if (closed || target.getRevoked()) return;
         fetchRetryAttempts.remove(dataSetId);
         active.put(dataSetId, target);
         fetched.put(dataSetId, target.getVersion());
         Progress progress = this.progress.get(dataSetId);
         progress.load = ConfigHealth.LoadState.LOADED;
+        progress.installed = true;
         errors.remove(dataSetId);
         // 正文未变化时不会产生新的业务回调；若当前没有等待发送的基线或已失败通知，
         // 业务侧已经与这份相同内容保持一致，可同步推进已通知版本以维持运行期健康语义。
@@ -671,10 +734,83 @@ public final class KaerClient implements AutoCloseable {
         errors.put(id, error);
     }
 
+    /**
+     * 安装服务端下发的撤销墓碑。
+     *
+     * <p>先持久化本地墓碑再清空内存，确保进程重启或断网后不会从旧缓存恢复已撤销配置。
+     * 此前已装入普通快照时，会把空快照交给整集回调并投递旧键删除通知；从未装入时只记录
+     * 撤销完成标记，不产生业务键变更事件。</p>
+     */
+    private void installRevocation(String dataSetId, Wire.Target target) {
+        if (target == null || !target.getRevoked() || target.getGeneration() < 0
+                || target.getRevision() <= 0 || target.getVersion() != 0
+                || !target.getSha256().isEmpty() || !dataSetId.equals(target.getDataSetId())) {
+            loadFailed(dataSetId, "INVALID_TARGET");
+            report();
+            return;
+        }
+        // 撤销后旧的拉取和重试都不可能再被采纳，立即从事件循环状态中移除。
+        cancelFetchRetry(dataSetId);
+        inFlightFetches.remove(dataSetId);
+        pendingFetches.remove(dataSetId);
+        fetchRetryAttempts.remove(dataSetId);
+
+        String cacheError = "";
+        try {
+            cache.revoke(dataSetId, target);
+        } catch (IOException failure) {
+            // 墓碑写入失败时仍清空内存，但保留错误使运行期健康状态显式变为不健康。
+            cacheError = "TOMBSTONE_FAILED";
+            LOG.warning("Tombstone write failed for " + dataSetId);
+        }
+
+        Map<String, String> empty = Collections.emptyMap();
+        Map<String, String> old;
+        boolean hadSnapshot;
+        synchronized (this) {
+            if (closed) return;
+            Wire.Target previous = active.get(dataSetId);
+            hadSnapshot = previous != null && !previous.getRevoked() && values.containsKey(dataSetId);
+            old = values.getOrDefault(dataSetId, empty);
+        }
+
+        String bindingError = "";
+        if (hadSnapshot) {
+            try {
+                bindings.get(dataSetId).applySnapshot(empty);
+            } catch (RuntimeException failure) {
+                // 整集回调失败不能阻止撤销生效，否则内存会继续保留已被服务端撤销的配置。
+                bindingError = "REVOKE_APPLY_FAILED";
+                LOG.warning("Snapshot binding failed while revoking " + dataSetId + ": "
+                        + failure.getClass().getSimpleName());
+            }
+        }
+
+        synchronized (this) {
+            if (closed) return;
+            Progress p = progress.get(dataSetId);
+            p.load = ConfigHealth.LoadState.REVOKED;
+            p.installed = true;
+            p.loads++;
+            fetched.remove(dataSetId);
+            active.put(dataSetId, target);
+            values.put(dataSetId, empty);
+            if (!cacheError.isEmpty()) errors.put(dataSetId, cacheError);
+            else if (!bindingError.isEmpty()) errors.put(dataSetId, bindingError);
+            else errors.remove(dataSetId);
+            notifications.submit(dataSetId, old, empty, !hadSnapshot, 0L);
+            if (active.keySet().containsAll(requiredDataSetIds)) ready.complete(null);
+            report();
+        }
+    }
+
     /** 校验快照原始字节，解析完整 Properties，在整集应用成功后切换内存视图，再通知批量监听器和单键观察者。 */
     private void apply(Wire.Snapshot snap, boolean cached) throws IOException {
         Wire.Target t=snap.getTarget();
-        if (!snap.hasTarget() || t.getGeneration() < 0 || t.getRevision() <= 0 || t.getVersion() <= 0)
+        if (!snap.hasTarget()) throw new SnapshotValidationException("INVALID_TARGET");
+        // 撤销目标只能走墓碑安装路径，普通快照安装不得接受它。
+        if (t.getRevoked()) throw new SnapshotValidationException("REVOKED_TARGET");
+        if (t.getGeneration() < 0 || t.getRevision() <= 0 || t.getVersion() <= 0)
             throw new SnapshotValidationException("INVALID_TARGET");
         if (!Rpc.digest(snap.getContent().toByteArray()).equals(t.getSha256())) throw new SnapshotValidationException("CHECKSUM_FAILED");
         Properties props=new Properties();
@@ -697,6 +833,7 @@ public final class KaerClient implements AutoCloseable {
             if (closed) throw new IOException("client closed");
             Progress p = progress.get(dataSetId);
             p.load = cached ? ConfigHealth.LoadState.CACHED : ConfigHealth.LoadState.LOADED;
+            p.installed = true;
             errors.remove(dataSetId);
             p.loads++;
             if (!t.equals(active.put(dataSetId, t))) {

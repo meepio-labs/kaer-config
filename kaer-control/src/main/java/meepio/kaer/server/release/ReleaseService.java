@@ -72,6 +72,17 @@ public class ReleaseService {
         throw new ResponseStatusException(HttpStatus.CONFLICT, message);
     }
 
+    /** 校验撤销命令只能携带目标配置集和原因，不能夹带发布正文、灰度范围或历史来源。 */
+    public static void validateRevokeCommand(ReleaseCommand cmd) {
+        check(cmd.percentage == 100, "revoke targets all instances");
+        check(cmd.grayIps == null || cmd.grayIps.isEmpty(), "revoke does not accept gray IPs");
+        check(cmd.rollbackKeys == null || cmd.rollbackKeys.isEmpty(), "revoke does not accept rollback keys");
+        check(cmd.fields == null || cmd.fields.isEmpty(), "revoke does not accept configuration fields");
+        check(cmd.editIds == null || cmd.editIds.isEmpty(), "revoke does not accept field edits");
+        check(cmd.content == null || cmd.content.isEmpty(), "revoke does not accept content");
+        check(cmd.sourceVersion == 0, "revoke does not accept source version");
+    }
+
     /** 在 scope 与配置集维度串行执行一条命令。expectedRevision 校验计划基础，requestId 与指纹识别重试；成功返回原始或新建的发布记录。 */
     @Transactional(rollbackFor = Exception.class)
     public Map<String,Object> change(String scope, String dataSetId, ReleaseCommand cmd) throws Exception {
@@ -151,7 +162,13 @@ public class ReleaseService {
         RequestValidation.name(dataSetId);
         RequestValidation.name(cmd.requestId);
         check(cmd.reason != null && !cmd.reason.trim().isEmpty() && cmd.reason.length() <= 512, "reason required");
-        check(cmd.action != null && cmd.percentage >= 1 && cmd.percentage <= 100, "invalid rollout");
+        check(cmd.action != null, "unknown action");
+        boolean revoke = "revoke".equals(cmd.action);
+        if (revoke) {
+            validateRevokeCommand(cmd);
+        } else {
+            check(cmd.percentage >= 1 && cmd.percentage <= 100, "invalid rollout");
+        }
         // 摘要覆盖序列化后的整条命令，同一个请求号携带不同内容时必须拒绝。
         String fingerprint = Rpc.digest(json.writeValueAsBytes(cmd));
         if (cmd.expectedRevision == 0) {
@@ -177,7 +194,7 @@ public class ReleaseService {
         }
         Set<String> addresses = new TreeSet<>();
         boolean promoteByIp = false;
-        if (cmd.grayIps != null) {
+        if (cmd.grayIps != null && !revoke) {
             check(("publish".equals(cmd.action) || "expand".equals(cmd.action)) && cmd.percentage == 100,
                     "choose either IP or percentage gray release");
             check(!cmd.grayIps.isEmpty() && cmd.grayIps.size() <= 256,"provide 1 to 256 gray IP addresses");
@@ -199,6 +216,7 @@ public class ReleaseService {
         }
         switch (cmd.action) {
             case "rollbackKeys":
+                if (plan.revoked) conflict("configuration set is revoked; publish or roll back first");
                 SnapshotRow restored = restoreKeys(scope,dataSetId,plan,cmd);
                 // 灰度期间只替换候选快照，沿用暂停状态、分桶比例和 IP 名单。
                 if (plan.candidate != 0 && plan.percentage == 0)
@@ -224,6 +242,7 @@ public class ReleaseService {
                 releases.insertSnapshot(scope,dataSetId,plan.latest,Rpc.digest(snapshot.content),snapshot.content,snapshot.formats);
                 plan.candidate = plan.latest;
                 plan.paused = false;
+                plan.revoked = false;
                 break;
             // 扩量只调整灰度覆盖范围，会产生新计划修订，但复用已有候选快照。
             case "expand":
@@ -243,6 +262,15 @@ public class ReleaseService {
                 if (plan.candidate == 0 || plan.paused == cmd.action.equals("pause")) conflict("invalid plan state");
                 plan.paused = cmd.action.equals("pause");
                 break;
+            // 撤销是配置集级操作：不生成快照、不推进 latest，清空稳定与灰度版本并写入墓碑。
+            case "revoke":
+                if (plan.revoked) conflict("configuration set already revoked");
+                plan.stable = 0;
+                plan.candidate = 0;
+                plan.percentage = 100;
+                plan.paused = false;
+                plan.revoked = true;
+                break;
             default: throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"unknown action");
         }
         // 全量覆盖后候选晋升为稳定版本，下一次灰度从这个稳定版本开始。
@@ -253,7 +281,9 @@ public class ReleaseService {
         boolean changesTarget = !"pause".equals(cmd.action) && !"resume".equals(cmd.action);
         plan.revision++;
         releases.updatePlan(scope, dataSetId, plan);
-        releases.recordPublication(scope, dataSetId, cmd.requestId, fingerprint, plan.revision, plan.latest, cmd.action, cmd.reason, auditOperator(operator));
+        // 撤销记录使用版本 0 表达“当前无内容版本”，避免把最后一次发布版本误认为撤销产物。
+        long publicationVersion = "revoke".equals(cmd.action) ? 0 : plan.latest;
+        releases.recordPublication(scope, dataSetId, cmd.requestId, fingerprint, plan.revision, publicationVersion, cmd.action, cmd.reason, auditOperator(operator));
         // 与计划更新在同一事务追加分发游标，各服务端节点据此增量通知在线订阅。
         if (changesTarget) releases.appendChange(scope, dataSetId, plan.revision);
         // 副本读取此命令重新执行状态机；事件与主机房计划更新共享事务。

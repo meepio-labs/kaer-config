@@ -95,7 +95,7 @@ java -jar kaer-distributor/target/kaer-distributor-0.1.0-exec.jar --spring.profi
 
 ## 本机 MySQL 调试入口
 
-本机 IDEA Server 运行配置关闭了自动建表。已有 MySQL 库升级到当前版本时，请先在目标库依次执行 `kaer-storage/src/main/resources/migrations/mysql-add-field-edit.sql`、`mysql-add-publication-operator.sql`、`mysql-add-target-change.sql` 和 `mysql-add-target-change-scope-index.sql`。缺少 `field_edit` 表会导致工作台加载配置列表时返回 HTTP 500；缺少 `publication.operator` 或 `target_change` 表会导致发布与增量分发失败；缺少 `target_change(scope,id)` 索引不影响功能，但分发节点按活跃工作空间过滤变更时会退化为扫描更多无关行。也可以在首次启动时设置 `kaer.storage.migrate=true`，由 `SchemaMigrationRunner` 按 `migrations/V*_{mysql|h2}.sql` 的版本顺序执行尚未应用的脚本；默认关闭，避免生产环境未经确认自动改表。
+本机 IDEA Server 运行配置关闭了自动建表。已有 MySQL 库升级到当前版本时，请先在目标库依次执行 `kaer-storage/src/main/resources/migrations/mysql-add-field-edit.sql`、`mysql-add-publication-operator.sql`、`mysql-add-target-change.sql`、`mysql-add-target-change-scope-index.sql` 和 `mysql-add-config-revoke.sql`。缺少 `field_edit` 表会导致工作台加载配置列表时返回 HTTP 500；缺少 `publication.operator` 或 `target_change` 表会导致发布与增量分发失败；缺少 `target_change(scope,id)` 索引不影响功能，但分发节点按活跃工作空间过滤变更时会退化为扫描更多无关行；`config_set.revoked` 与 `delivery_plan.revoked` 用于承载配置集撤销墓碑，缺少这两列会导致撤销发布、分发和复制失败。也可以在首次启动时设置 `kaer.storage.migrate=true`，由 `SchemaMigrationRunner` 按 `migrations/V*_{mysql|h2}.sql` 的版本顺序执行尚未应用的脚本（当前包含 V1～V5，其中 V5 新增 `revoked` 字段）；默认关闭，避免生产环境未经确认自动改表。
 
 
 每个终端先进入工程根目录。以下命令使用已创建的本机调试凭据文件。Java 启动可使用 JDK 8。
@@ -423,7 +423,7 @@ kaer.replica.token=${KAER_PEER_TOKEN}
 
 服务端同时按模块和包职责划分：`kaer-server-common` 提供 `auth`、`support`、共享 `release` 模型与快照、`instance` 在线状态和 `observability`；`kaer-control` 提供 `api`、`draft`、发布 `release` 和 `site`；`kaer-distributor` 提供 `distribution` 与实例维护定时任务。各模块继续使用 `meepio.kaer.server` 包路径，以保持内部可见性、现有测试导入和 Spring 组件扫描一致。存储层按 `mapper` 与 `model` 分包。`kaer-client` 暂保持单一包，`ChangeDispatcher`、`ObjectBindings`、`SnapshotCache` 等内部状态机依赖包私有可见性，拆包会把这些实现暴露为 public API。控制台当前只有 4 个类，协议模块是生成源码，均暂不增加层级。
 
-[正式架构设计](docs/架构设计.md)（v1.6，2026-12-24）补充了控制面/分发面进程拆分、当前通知链路与协议、`target_change` 增量游标与订阅索引协作、百分比/IP 灰度实现、可靠性机制和上线前已知边界。本实现已覆盖发布、订阅、灰度、审批、回滚和只读副本的核心链路。企业 OIDC 登录与目录同步、完整租户/成员/RBAC 工作台、机房 ACK 汇总、自动故障切主、生产容量与灾备验收仍在设计范围内。协议当前支持整集发布及字段删除；已支持人工接管发布代次，配置集撤销墓碑待实现。
+[正式架构设计](docs/架构设计.md)（v1.6，2026-12-24）补充了控制面/分发面进程拆分、当前通知链路与协议、`target_change` 增量游标与订阅索引协作、百分比/IP 灰度实现、可靠性机制和上线前已知边界。本实现已覆盖发布、订阅、灰度、审批、回滚、配置集撤销和只读副本的核心链路。企业 OIDC 登录与目录同步、完整租户/成员/RBAC 工作台、机房 ACK 汇总、自动故障切主、生产容量与灾备验收仍在设计范围内。协议支持整集发布、字段删除和配置集撤销墓碑；撤销目标携带 `revoked` 标记且版本固定为 0，客户端持久化离线墓碑并删除旧缓存，离线启动时拒绝恢复已撤销配置集并转入 `CACHE_REVOKED` 状态；已支持人工接管发布代次。
 ### 控制台变更对比与实例 IP
 
 编辑字段时会按 key、格式和文本对比加载时的快照。发布记录可任选两个内容版本逐项比较。编辑期间控制台每 15 秒检查一次当前配置集修订，发现新发布时保留当前输入并提供远端差异入口。实例回报的客户端 IP 来自 gRPC 连接对端；穿过四层代理时可能显示代理地址。老报告在该客户端再次上报后补齐。升级已有 MySQL 库时先执行 kaer-storage/src/main/resources/migrations/mysql-add-instance-ip.sql 一次，再启动新版 Server。

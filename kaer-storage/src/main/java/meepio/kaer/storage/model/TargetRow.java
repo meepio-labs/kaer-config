@@ -9,4 +9,6 @@ public class TargetRow {
     public long version;
     /** 该内容版本原始字节的 SHA-256 十六进制摘要。 */
     public String digest;
+    /** 当前目标是否代表配置集撤销；撤销时版本和摘要均为空。 */
+    public boolean revoked;
 }

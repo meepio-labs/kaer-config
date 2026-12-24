@@ -67,4 +67,21 @@ public class TargetPlanTest {
         TargetPlan plan = new TargetPlan("a/orders/prod", "orders", row, Collections.emptySet());
         assertNull(plan.target("instance", "127.0.0.1"));
     }
+
+    /** 撤销计划覆盖稳定版和灰度版，对所有实例和 IP 都返回无正文的版本 0 墓碑。 */
+    @Test public void revokedPlanAlwaysProducesTombstoneTarget() {
+        TargetPlanRow row = row();
+        row.percentage = 50;
+        row.revoked = true;
+        TargetPlan plan = new TargetPlan("a/orders/prod", "orders", row, Collections.singleton("127.0.0.1"));
+        Wire.Target target = plan.target("instance-1", "127.0.0.1");
+        assertNotNull(target);
+        assertTrue(target.getRevoked());
+        assertEquals(0L, target.getVersion());
+        assertEquals("", target.getSha256());
+        assertEquals(3L, target.getRevision());
+        assertEquals(2L, target.getGeneration());
+        assertEquals("orders", target.getDataSetId());
+        assertEquals(target, plan.target("another-instance", "127.0.0.2"));
+    }
 }

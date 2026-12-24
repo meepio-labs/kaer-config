@@ -23,4 +23,6 @@ public class TargetPlanRow {
     public String stableDigest;
     /** 候选版本的原始内容摘要；没有灰度或候选快照缺失时为空。 */
     public String candidateDigest;
+    /** 当前计划是否已撤销配置集；撤销时稳定与候选版本均为 0。 */
+    public boolean revoked;
 }
