@@ -1311,6 +1311,95 @@
           "legendFormat": "applied {{instance}}"
         }
       ]
+    },
+    {
+      "id": 91,
+      "type": "timeseries",
+      "title": "Watch 会话目录",
+      "description": "Watch 连接会话的 open/close 写入、队列拒绝、最近上报刷新、STALE 收敛与保留期清理速率。",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 75
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(kaer_watch_session_open_failures_total[1m])",
+          "legendFormat": "open failures {{instance}}"
+        },
+        {
+          "refId": "B",
+          "expr": "rate(kaer_watch_session_open_rejected_total[1m])",
+          "legendFormat": "open rejected {{instance}}"
+        },
+        {
+          "refId": "C",
+          "expr": "rate(kaer_watch_session_close_failures_total[1m])",
+          "legendFormat": "close failures {{instance}}"
+        },
+        {
+          "refId": "D",
+          "expr": "rate(kaer_watch_session_close_rejected_total[1m])",
+          "legendFormat": "close rejected {{instance}}"
+        },
+        {
+          "refId": "E",
+          "expr": "rate(kaer_watch_session_report_failures_total[1m])",
+          "legendFormat": "report failures {{instance}}"
+        },
+        {
+          "refId": "F",
+          "expr": "rate(kaer_watch_session_scan_stale_total[1m])",
+          "legendFormat": "scan stale {{instance}}"
+        },
+        {
+          "refId": "G",
+          "expr": "rate(kaer_watch_session_scan_failures_total[1m])",
+          "legendFormat": "scan failures {{instance}}"
+        },
+        {
+          "refId": "H",
+          "expr": "rate(kaer_watch_session_cleanup_purged_total[1m])",
+          "legendFormat": "cleanup purged {{instance}}"
+        },
+        {
+          "refId": "I",
+          "expr": "rate(kaer_watch_session_cleanup_failures_total[1m])",
+          "legendFormat": "cleanup failures {{instance}}"
+        }
+      ]
     }
   ],
   "refresh": "30s",

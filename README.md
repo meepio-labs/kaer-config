@@ -110,15 +110,15 @@ java -jar kaer-distributor/target/kaer-distributor-0.1.0-exec.jar --spring.profi
 仓库 `config/observability` 提供可直接改造的采集模板：
 
 - `prometheus.yml`：分别抓取控制面与分发面，并加载告警规则。
-- `alerts.yml`：节点不可达、分发轮询过期或失败、队列积压、目标通知失败、跨节点事件同步失败或丢弃、凭证吊销突增、凭证热加载失败、实例上报持久化失败、跨机房复制落后与连续失败、JVM 堆与 HikariCP 连接池告警示例。
-- `grafana-dashboard.json`：覆盖连接与订阅、分发队列、轮询与快照耗时、压缩、缓存、跨节点事件同步、实例上报、复制、连接池与 JVM 的 Grafana 大盘。
+- `alerts.yml`：节点不可达、分发轮询过期或失败、队列积压、目标通知失败、跨节点事件同步失败或丢弃、凭证吊销突增、凭证热加载失败、实例上报持久化失败、Watch 会话目录写入与维护失败、跨机房复制落后与连续失败、JVM 堆与 HikariCP 连接池告警示例。
+- `grafana-dashboard.json`：覆盖连接与订阅、分发队列、轮询与快照耗时、压缩、缓存、跨节点事件同步、实例上报、Watch 会话目录、复制、连接池与 JVM 的 Grafana 大盘。
 - `README.md`：令牌文件、抓取地址与容器探针配置说明。
 
 `server.address` 默认是 `127.0.0.1`。若 Prometheus 从其它主机抓取，需要把节点 HTTP 地址配置为可访问的网卡地址，或在同机部署 sidecar，并同时评估管理端口的访问控制。
 
 ## 本机 MySQL 调试入口
 
-本机 IDEA Server 运行配置关闭了自动建表。已有 MySQL 库升级到当前版本时，请先在目标库依次执行 `kaer-storage/src/main/resources/migrations/mysql-add-field-edit.sql`、`mysql-add-publication-operator.sql`、`mysql-add-target-change.sql`、`mysql-add-target-change-scope-index.sql`、`mysql-add-config-revoke.sql` 和 `mysql-add-instance-connected.sql`。缺少 `field_edit` 表会导致工作台加载配置列表时返回 HTTP 500；缺少 `publication.operator` 或 `target_change` 表会导致发布与增量分发失败；缺少 `target_change(scope,id)` 索引不影响功能，但分发节点按活跃工作空间过滤变更时会退化为扫描更多无关行；`config_set.revoked` 与 `delivery_plan.revoked` 用于承载配置集撤销墓碑，缺少这两列会导致撤销发布、分发和复制失败；`instance_report.connected` 标记实例会话是否仍由有效 Watch 连接持有，缺少该列会导致实例上报与快速下线写入失败。也可以在首次启动时设置 `kaer.storage.migrate=true`，由 `SchemaMigrationRunner` 按 `migrations/V*_{mysql|h2}.sql` 的版本顺序执行尚未应用的脚本（当前包含 V1～V6，其中 V5 新增 `revoked` 字段，V6 新增 `instance_report.connected`）；默认关闭，避免生产环境未经确认自动改表。
+本机 IDEA Server 运行配置关闭了自动建表。已有 MySQL 库升级到当前版本时，请先在目标库依次执行 `kaer-storage/src/main/resources/migrations/mysql-add-field-edit.sql`、`mysql-add-publication-operator.sql`、`mysql-add-target-change.sql`、`mysql-add-target-change-scope-index.sql`、`mysql-add-config-revoke.sql`、`mysql-add-instance-connected.sql` 和 `mysql-add-watch-session.sql`。缺少 `field_edit` 表会导致工作台加载配置列表时返回 HTTP 500；缺少 `publication.operator` 或 `target_change` 表会导致发布与增量分发失败；缺少 `target_change(scope,id)` 索引不影响功能，但分发节点按活跃工作空间过滤变更时会退化为扫描更多无关行；`config_set.revoked` 与 `delivery_plan.revoked` 用于承载配置集撤销墓碑，缺少这两列会导致撤销发布、分发和复制失败；`instance_report.connected` 标记实例会话是否仍由有效 Watch 连接持有，缺少该列会导致实例上报与快速下线写入失败；缺少 `watch_session` 表会导致 Watch 会话目录写入与查询失败。也可以在首次启动时设置 `kaer.storage.migrate=true`，由 `SchemaMigrationRunner` 按 `migrations/V*_{mysql|h2}.sql` 的版本顺序执行尚未应用的脚本（当前包含 V1～V7，其中 V5 新增 `revoked` 字段，V6 新增 `instance_report.connected`，V7 新增 `watch_session` 会话目录表）；默认关闭，避免生产环境未经确认自动改表。
 
 
 每个终端先进入工程根目录。以下命令使用已创建的本机调试凭据文件。Java 启动可使用 JDK 8。
@@ -462,6 +462,16 @@ kaer.replica.token=${KAER_PEER_TOKEN}
 ### 实例会话生命周期
 
 实例回报默认列出在线会话，可切换离线并按每页 50 条查看历史。服务端按数据库 seen 判定状态，kaer.instance-active-seconds 默认 30 秒且不得小于 30 秒，确保客户端 10 秒周期心跳丢失一次并留有调度余量时不会被误判离线。分发面每 kaer.instance-scan-ms（默认 5000 毫秒）分批扫描过期地址，首次扫描延迟由 kaer.instance-scan-initial-delay-ms 控制（默认 0 表示启动后立即执行），每批最多 kaer.instance-scan-batch-size（默认 500）条、单轮最多 kaer.instance-scan-max-batches（默认 10）批；达到批次上限仍未清空时累计 kaer.instance.presence.scan.truncated，扫描批次、成功离线数和失败数分别通过 kaer.instance.presence.scan.batches、kaer.instance.presence.scan.offline 和 kaer.instance.presence.scan.failures 暴露。kaer.instance-retention-days 默认 30 天。清理任务每 kaer.instance-cleanup-delay-ms（默认 60000 毫秒）最多删除 500 条过期记录。已有 MySQL 库升级时执行 migrations/mysql-add-active-report-index.sql 和 mysql-add-report-expiry-index.sql。
+
+### Watch 会话目录
+
+每条 gRPC Watch 连接对应 `watch_session` 表中独立一行，记录 `scope`、`instance`、`client_ip`、`node_id`、`boot`、`connected`、`opened_at`、`last_report_at`、`closed_at` 与 `close_reason`。实例最新报告 `instance_report` 继续承担在线状态与快速下线，会话目录与它解耦：尚未上报过内容的连接、快速下线未命中的连接、以及分发节点异常退出留下的残留会话，都可以在目录中追踪。只有通过序号校验并成功落库的 Watch 报告才会刷新 `last_report_at` 与 `boot`，稳态心跳在批量落库成功后按批刷新。节点标识默认取规范化主机名，可通过 `kaer.node.id` 显式指定。
+
+关闭原因区分 `SHUTDOWN`、`CANCEL`、`REVOKED`、`IDLE`、`INVALID_REPORT`、`SEND_FAILED`、`COMPLETED` 与兜底的 `CLIENT_ERROR`。gRPC 传输层无法区分客户端主动取消与客户端侧 `onError`，两者都以取消回调到达服务端，统一记录为 `CANCEL`。首次关闭时间和原因不会被后续重复关闭覆盖，已关闭会话也不会被晚到报告重新写成在线。
+
+控制面提供 `GET /api/watch-sessions`，需要管理员 Bearer 凭证，并可按 `X-Kaer-Scope` 选择工作空间。接口支持 `page`、`pageSize`（5/10/20/40/50/100）、`dataSetId`、`instance`、`nodeId` 与 `activeOnly`（默认 `true`）过滤，返回 `page`、`pageSize`、`activeSeconds`、`hasMore` 与 `items`。`dataSetId` 过滤通过当前 `instance_report` 关联实例与 boot，只展示订阅了该配置集的连接；`activeOnly=false` 可查看离线历史。每行 `status` 由 `connected` 与最近活跃时间共同判定，在线且未超过窗口时显示 `ONLINE`。
+
+分发面每 `kaer.watch-session.scan-ms`（默认 5000 毫秒）扫描超过 `kaer.watch-session.active-seconds`（默认 90 秒，不得低于 30 秒）仍标记在线的会话，将其收敛为 `STALE`，覆盖节点异常退出后的残留行；清理任务每 `kaer.watch-session.cleanup-delay-ms`（默认 60000 毫秒）每批最多删除 500 条超过 `kaer.watch-session.retention-days`（默认 30 天）的已关闭会话。队列拒绝、打开/关闭/上报写入失败、STALE 收敛与清理数量分别通过 `kaer.watch.session.open.rejected`、`open.failures`、`close.rejected`、`close.failures`、`report.failures`、`scan.stale`、`scan.failures`、`cleanup.purged` 与 `cleanup.failures` 暴露。
 
 ### 控制台工作空间、灰度和企业扩展
 

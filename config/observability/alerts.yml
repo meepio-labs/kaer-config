@@ -188,6 +188,53 @@ groups:
           summary: "Kaer 实例快速下线队列已满"
           description: "{{ $labels.instance }} 快速下线任务队列出现拒绝，大量连接关闭时状态回收可能延迟至超时扫描，请评估 disconnect 线程数与队列容量。"
 
+  - name: kaer-watch-sessions
+    rules:
+      - alert: KaerWatchSessionWriteFailures
+        expr: |
+          sum by (instance, kaer_role) (
+            increase(kaer_watch_session_open_failures_total[5m])
+            + increase(kaer_watch_session_close_failures_total[5m])
+            + increase(kaer_watch_session_report_failures_total[5m])
+          ) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer Watch 会话目录写入失败"
+          description: "{{ $labels.instance }} 近期 Watch 会话 open、close 或最近上报时间刷新写库失败，控制台会话目录可能滞后；请检查数据库可用性与 watch_session 表结构。"
+
+      - alert: KaerWatchSessionQueueRejected
+        expr: |
+          sum by (instance, kaer_role) (
+            increase(kaer_watch_session_open_rejected_total[5m])
+            + increase(kaer_watch_session_close_rejected_total[5m])
+          ) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer Watch 会话目录任务被拒绝"
+          description: "{{ $labels.instance }} Watch 会话 open 或 close 任务因队列满或停机被拒绝，会话目录可能缺失或残留；请评估 disconnect 线程池与队列容量。"
+
+      - alert: KaerWatchSessionScanFailures
+        expr: increase(kaer_watch_session_scan_failures_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer Watch 会话 STALE 扫描失败"
+          description: "{{ $labels.instance }} 扫描超时会话失败，异常退出节点留下的在线会话可能无法及时收敛为 STALE。"
+
+      - alert: KaerWatchSessionCleanupFailures
+        expr: increase(kaer_watch_session_cleanup_failures_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer Watch 会话保留期清理失败"
+          description: "{{ $labels.instance }} 清理过期已关闭 Watch 会话失败，watch_session 表可能持续增长，请检查数据库与清理任务。"
+
   - name: kaer-replication
     rules:
       - alert: KaerReplicationStale

@@ -64,6 +64,17 @@ ALTER TABLE instance_report ADD COLUMN IF NOT EXISTS notification_pending BOOLEA
 ALTER TABLE instance_report ADD COLUMN IF NOT EXISTS client_ip VARCHAR(64);
 ALTER TABLE instance_report ADD COLUMN IF NOT EXISTS connected BOOLEAN NOT NULL DEFAULT TRUE;
 
+-- 每条 Watch 连接一行会话目录，独立记录连接建立、最近有效上报、关闭原因和所属节点。
+CREATE TABLE IF NOT EXISTS watch_session (
+ session_id VARCHAR(36) PRIMARY KEY, scope VARCHAR(256) NOT NULL, instance VARCHAR(128) NOT NULL,
+ client_ip VARCHAR(64), node_id VARCHAR(128) NOT NULL, boot VARCHAR(128) NOT NULL DEFAULT '',
+ connected BOOLEAN NOT NULL DEFAULT TRUE, opened_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+ last_report_at TIMESTAMP NULL, closed_at TIMESTAMP NULL, close_reason VARCHAR(32) NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_watch_session_scope_connected ON watch_session(scope, connected, opened_at);
+CREATE INDEX IF NOT EXISTS idx_watch_session_scope_node ON watch_session(scope, node_id, connected);
+CREATE INDEX IF NOT EXISTS idx_watch_session_closed ON watch_session(connected, closed_at);
+
 CREATE INDEX IF NOT EXISTS idx_instance_report_seen ON instance_report (scope,name,seen);
 CREATE INDEX IF NOT EXISTS idx_instance_expiry ON instance_report (seen);
 

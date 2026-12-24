@@ -41,6 +41,16 @@ CREATE TABLE IF NOT EXISTS instance_report (
  INDEX idx_instance_report_seen (scope,name,seen),
  INDEX idx_instance_report_ip (scope,name,client_ip,seen), INDEX idx_instance_expiry (seen)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+-- 每条 Watch 连接一行会话目录，独立记录连接建立、最近有效上报、关闭原因和所属节点。
+CREATE TABLE IF NOT EXISTS watch_session (
+ session_id VARCHAR(36) PRIMARY KEY, scope VARCHAR(256) NOT NULL, instance VARCHAR(128) NOT NULL,
+ client_ip VARCHAR(64), node_id VARCHAR(128) NOT NULL, boot VARCHAR(128) NOT NULL DEFAULT '',
+ connected BOOLEAN NOT NULL DEFAULT TRUE, opened_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+ last_report_at TIMESTAMP NULL, closed_at TIMESTAMP NULL, close_reason VARCHAR(32) NOT NULL DEFAULT '',
+ INDEX idx_watch_session_scope_connected (scope, connected, opened_at),
+ INDEX idx_watch_session_scope_node (scope, node_id, connected),
+ INDEX idx_watch_session_closed (connected, closed_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 -- 按计划修订记录原始命令供跨机房重放。
 CREATE TABLE IF NOT EXISTS replication_event (
  scope VARCHAR(256) NOT NULL, name VARCHAR(128) NOT NULL, revision BIGINT NOT NULL,
