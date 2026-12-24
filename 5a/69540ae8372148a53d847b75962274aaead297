@@ -1,0 +1,40 @@
+README.md
+  h_3407f4a8b1f0e2 22-40,50,90
+config/observability/README.md
+  h_3407f4a8b1f0e2 26-27,34-35,56-57
+config/observability/alerts.yml
+  h_3407f4a8b1f0e2 63-80,139-156
+config/observability/grafana-dashboard.json
+  h_3407f4a8b1f0e2 342-346,465-469,883-892
+docs/架构设计.md
+  h_3407f4a8b1f0e2 425,429,438,442,450,452
+kaer-control/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 11-14
+kaer-distributor/src/main/java/meepio/kaer/server/distribution/Distribution.java
+  h_3407f4a8b1f0e2 61-66,121-122,231-232,250-251,288,290-291,301-308,372,384-406,728-729,754,758
+kaer-distributor/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 48-51
+kaer-server-common/src/main/java/meepio/kaer/server/auth/Access.java
+  h_3407f4a8b1f0e2 3-4,6-7,9-27,29,31,33-40,43-119,121,123-131,133-141,143-145,147-181,183-185,187-205,207-212,215-221,237-238,249-255,257-258,263-266,268,271-273,277-471
+kaer-server-common/src/main/java/meepio/kaer/server/observability/KaerMetrics.java
+  h_3407f4a8b1f0e2 62-69,75-76,173-176,197,246-247,279-282,303-304,465-466,485,487,491-502
+kaer-server/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 46-49
+kaer-server/src/test/java/meepio/kaer/server/auth/AccessReloadTest.java
+  h_3407f4a8b1f0e2 1-272
+kaer-server/src/test/java/meepio/kaer/server/auth/CredentialRevocationIntegrationTest.java
+  h_3407f4a8b1f0e2 1-129
+kaer-server/src/test/java/meepio/kaer/server/distribution/DistributionBackpressureTest.java
+  h_3407f4a8b1f0e2 77-80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5a69540ae8372148a53d847b75962274aaead297",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
