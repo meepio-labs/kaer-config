@@ -1,0 +1,32 @@
+README.md
+  h_3407f4a8b1f0e2 334
+docs/架构设计.md
+  h_3407f4a8b1f0e2 82,90-91
+kaer-distributor/pom.xml
+  h_3407f4a8b1f0e2 9
+kaer-distributor/src/main/java/meepio/kaer/server/distribution/Distribution.java
+  h_3407f4a8b1f0e2 40,86,88,90-100,123-129,229,276,278-281,289-290,795-796,808,834-845,851-852,854,857-890,908-913,975,979-980,987-988
+kaer-distributor/src/main/java/meepio/kaer/server/release/TargetPlanCache.java
+  h_3407f4a8b1f0e2 3-6,13,15-16,18-19,24,26-36,42-43,58-67,78-80,83-88,90,92-100,103-106,112-114,116,122-135,141-148,150,153,155-158,161-188,191-203,220-243
+kaer-distributor/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 17-20
+kaer-server-common/src/main/java/meepio/kaer/server/observability/KaerMetrics.java
+  h_3407f4a8b1f0e2 70-71,163-164,176,226-229,296-300
+kaer-server/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 14-17
+kaer-server/src/test/java/meepio/kaer/server/release/TargetPlanCacheTest.java
+  h_3407f4a8b1f0e2 10-14,115-189
+kaer-server/src/test/java/meepio/kaer/server/site/ReleaseIntegrationTest.java
+  h_3407f4a8b1f0e2 368-405
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b41bcfa63f13345773be9cdbb03e663dcca508bd",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
