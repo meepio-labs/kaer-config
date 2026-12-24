@@ -191,6 +191,9 @@ public class ConfigRevokeIntegrationTest {
                         lastEvent.getChange("timeout").getType());
 
                 Path scopeCache = cache.resolve(Rpc.digest((TOKEN + "/node1").getBytes(StandardCharsets.UTF_8)));
+                // 墓碑与普通快照均在独立缓存线程异步落盘，等待墓碑写入且旧缓存删除完成再断言。
+                await(() -> Files.exists(scopeCache.resolve("order.tombstone"))
+                        && !Files.exists(scopeCache.resolve("order.cache")));
                 assertTrue(Files.exists(scopeCache.resolve("order.tombstone")));
                 assertFalse(Files.exists(scopeCache.resolve("order.cache")));
 
