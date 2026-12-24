@@ -25,14 +25,20 @@
 | kaer.metrics.require-auth | true | 仅在受控内网或采集器无法携带凭证时关闭 |
 | kaer.auth.file | 空 | 可选的凭证 Properties 文件；配置后与内联凭证共同构成授权快照，文件缺失或非法会阻止启动 |
 | kaer.auth.reload-ms | 5000 | 凭证文件热加载检查间隔；设为 0 时仅在启动或手动调用 `Access.reload()` 时加载 |
+| kaer.node.id | 规范化主机名 | Watch 会话目录使用的节点标识，显式配置时校验字符与长度 |
+| kaer.watch-session.active-seconds | 90 | 会话最近活跃窗口，不得低于 30 秒；超过窗口的在线会话由分发面收敛为 STALE |
+| kaer.watch-session.retention-days | 30 | 已关闭会话保留天数，必须大于活跃窗口 |
+| kaer.watch-session.scan-ms | 5000 | 分发面扫描 STALE 会话的周期 |
+| kaer.watch-session.scan-initial-delay-ms | 5000 | 首次 STALE 扫描延迟 |
+| kaer.watch-session.cleanup-delay-ms | 60000 | 已关闭会话保留期清理周期 |
 
 > server.address 默认是 127.0.0.1。若 Prometheus 从其它主机抓取，需要把节点 HTTP 地址配置为可访问的网卡地址或使用 sidecar/端口转发，并同时评估管理端口的访问控制。
 
 ## 文件说明
 
 - prometheus.yml：分别抓取控制面（默认 8080）与分发面（默认 8081）的 /internal/metrics，并加载 alerts.yml。
-- alerts.yml：节点不可达、分发轮询过期/失败、队列积压、目标通知失败、凭证吊销突增、凭证热加载失败、实例报告持久化失败、跨机房复制落后与连续失败、JVM 堆与 HikariCP 连接池告警示例。
-- grafana-dashboard.json：Grafana 大盘，覆盖连接与订阅（含吊销速率）、分发队列、轮询/快照耗时（含凭证热加载失败）、压缩、缓存、实例上报、复制（含连续失败）、HikariCP 与 JVM 指标。
+- alerts.yml：节点不可达、分发轮询过期/失败、队列积压、目标通知失败、凭证吊销突增、凭证热加载失败、实例报告持久化失败、Watch 会话目录写入与维护失败、跨机房复制落后与连续失败、JVM 堆与 HikariCP 连接池告警示例。
+- grafana-dashboard.json：Grafana 大盘，覆盖连接与订阅（含吊销速率）、分发队列、轮询/快照耗时（含凭证热加载失败）、压缩、缓存、实例上报、Watch 会话目录、复制（含连续失败）、HikariCP 与 JVM 指标。
 
 ## 使用步骤
 
@@ -55,3 +61,4 @@
 - JVM 堆使用率、HikariCP 等待连接与连接超时告警依赖本批次新增的运行时指标和连接池指标。
 - 凭证吊销告警依据 `kaer_distribution_watches_revoked_total` 突增，适合发现误删令牌或批量强制下线；凭证热加载失败告警依据 `kaer_auth_reloads_failed_total`，失败期间服务会保留上一份有效凭证快照，但需要尽快修复文件内容或权限。
 - 跨机房复制连续失败告警同时参考 `kaer_replication_consecutive_failures` 与 `kaer_replication_last_failure_timestamp_seconds`，前者反映连续失败轮次，后者避免长期失败后计数波动被漏判。
+- Watch 会话目录告警依据 `kaer_watch_session_open_failures_total`、`close_failures_total`、`report_failures_total`、`scan_failures_total`、`cleanup_failures_total` 与队列拒绝计数，任一增长即提示会话目录写入或维护受阻；`watch_session` 仅用于追踪连接生命周期，实例在线判定仍由 `instance_report` 承担。

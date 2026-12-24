@@ -3,8 +3,10 @@ package meepio.kaer.server.distribution;
 import meepio.kaer.server.auth.Access;
 import meepio.kaer.server.event.DistributionChangeBus;
 import meepio.kaer.server.event.DistributionChangeEvent;
+import meepio.kaer.server.instance.NodeIdentity;
 import meepio.kaer.server.instance.PresenceService;
 import meepio.kaer.server.instance.ReportRetention;
+import meepio.kaer.server.instance.WatchSessionService;
 import meepio.kaer.server.observability.KaerMetrics;
 import meepio.kaer.server.release.SnapshotService;
 import meepio.kaer.server.release.TargetPlan;
@@ -17,6 +19,7 @@ import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
 import io.grpc.stub.*;
 import meepio.kaer.protocol.*;
 import meepio.kaer.storage.mapper.ReleaseMapper;
+import meepio.kaer.storage.model.WatchSessionTouch;
 import java.io.File;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
@@ -160,6 +163,10 @@ public class Distribution implements ServerInterceptor {
     private final ReleaseMapper releases;
     /** 读取统一的实例活跃窗口，用于推导并校验稳态心跳刷新周期。 */
     private final ReportRetention retention;
+    /** 当前分发节点的稳定标识，供 Watch 会话目录记录连接归属。 */
+    private final NodeIdentity nodeIdentity;
+    /** Watch 连接级会话目录持久化入口。 */
+    private final WatchSessionService watchSessions;
     /** 记录连接、订阅、目标下发、轮询、快照拉取和实例上报指标。 */
     private final KaerMetrics metrics;
     /** 进程内分发变更事件总线，用于在数据库事务提交后提前唤醒本机订阅。 */
@@ -249,7 +256,8 @@ public class Distribution implements ServerInterceptor {
     /** 组装分发所需的计划缓存、目标查询、报告存储、身份校验、变更游标和指标组件。 */
     public Distribution(SnapshotService snapshots, TargetPlanCache plans, PresenceService instances,
                         Access access, ReleaseMapper releases, ReportRetention retention, KaerMetrics metrics,
-                        DistributionChangeBus changeBus) {
+                        DistributionChangeBus changeBus, NodeIdentity nodeIdentity,
+                        WatchSessionService watchSessions) {
         this.snapshots = snapshots;
         this.plans = plans;
         this.instances = instances;
@@ -258,6 +266,8 @@ public class Distribution implements ServerInterceptor {
         this.retention = retention;
         this.metrics = metrics;
         this.changeBus = changeBus;
+        this.nodeIdentity = nodeIdentity;
+        this.watchSessions = watchSessions;
     }
 
     /** 注册 Watch、GetSnapshot 及拦截器，启动 Netty，并周期检查活跃流的目标。 */
@@ -355,9 +365,11 @@ public class Distribution implements ServerInterceptor {
         heartbeatFlushScheduler.shutdownNow();
         ThreadPoolExecutor pool = dispatch;
         if (pool != null) pool.shutdownNow();
+        // 先把仍在线的 Watch 按停机原因移出索引并提交会话关闭，再停止 gRPC 监听，
+        // 避免服务关闭触发的取消回调抢先把它记录成普通客户端取消。
+        for (Watch watch : new ArrayList<>(watches)) removeWatch(watch, "SHUTDOWN");
         Server currentServer = server;
         if (currentServer != null) currentServer.shutdownNow();
-        for (Watch watch : new ArrayList<>(watches)) removeWatch(watch);
         retryQueue.clear();
         retryQueued.clear();
         reconcileQueue.clear();
@@ -477,12 +489,27 @@ public class Distribution implements ServerInterceptor {
         }
         try {
             instances.reportBatch(incoming);
+            touchWatchSessions(chunk);
             metrics.heartbeatFlushed(chunk.size());
             for (HeartbeatFlush flush : chunk) flush.watch.heartbeatFlushSucceeded(flush.report);
         } catch (RuntimeException e) {
             metrics.heartbeatFlushFailed();
             LOG.warn("failed to flush {} aggregated instance heartbeats", chunk.size(), e);
             releaseHeartbeatChunk(chunk);
+        }
+    }
+
+    /** 批量刷新本批心跳对应的 Watch 会话活跃时间；失败只记录指标，不影响已落库的实例心跳。 */
+    private void touchWatchSessions(List<HeartbeatFlush> chunk) {
+        List<WatchSessionTouch> touches = new ArrayList<>(chunk.size());
+        for (HeartbeatFlush flush : chunk) {
+            touches.add(new WatchSessionTouch(flush.watch.sessionId, flush.report.getBoot()));
+        }
+        try {
+            watchSessions.reportBatch(touches);
+        } catch (RuntimeException e) {
+            metrics.watchSessionReportFailed();
+            LOG.warn("failed to refresh {} watch session heartbeat(s)", touches.size(), e);
         }
     }
 
@@ -595,15 +622,17 @@ public class Distribution implements ServerInterceptor {
 
     /** 为每条流独立记录订阅及通知进度，取消时移出扫描集合。 */
     private StreamObserver<Wire.ClientReport> watch(StreamObserver<Wire.Target> out) {
-        Watch watch = new Watch(SCOPE.get(), INSTANCE.get(), CLIENT_IP.get(), CREDENTIAL_DIGEST.get(), out);
+        Watch watch = new Watch(SCOPE.get(), INSTANCE.get(), CLIENT_IP.get(), CREDENTIAL_DIGEST.get(),
+                nodeIdentity.nodeId(), out);
         watches.add(watch);
         metrics.watchOpened();
         try {
-            ((ServerCallStreamObserver<?>) out).setOnCancelHandler(() -> removeWatch(watch));
+            ((ServerCallStreamObserver<?>) out).setOnCancelHandler(() -> removeWatch(watch, "CANCEL"));
         } catch (RuntimeException e) {
-            removeWatch(watch);
+            removeWatch(watch, "CANCEL");
             throw e;
         }
+        scheduleWatchSessionOpen(watch);
         return watch;
     }
 
@@ -621,7 +650,7 @@ public class Distribution implements ServerInterceptor {
         int revoked = 0;
         for (Watch watch : new ArrayList<>(watches)) {
             if (watch.credentialDigest == null || !credentialDigests.contains(watch.credentialDigest)) continue;
-            if (!removeWatch(watch)) continue;
+            if (!removeWatch(watch, "REVOKED")) continue;
             metrics.watchRevoked();
             // removeWatch 已经释放连接锁，这里只通过 closeWithError 获取发送锁，避免锁嵌套。
             watch.closeWithError(Status.UNAUTHENTICATED);
@@ -644,7 +673,7 @@ public class Distribution implements ServerInterceptor {
         int closed = 0;
         for (Watch watch : watches) {
             if (watch.closed || now - watch.lastActivityNanos < idleNanos) continue;
-            if (!removeWatch(watch)) continue;
+            if (!removeWatch(watch, "IDLE")) continue;
             metrics.watchIdleClosed();
             watch.closeWithError(Status.DEADLINE_EXCEEDED.withDescription("watch idle timeout"));
             closed++;
@@ -950,14 +979,16 @@ public class Distribution implements ServerInterceptor {
      *
      * @return 本次调用是否真正完成了从在线到关闭的状态切换
      */
-    private boolean removeWatch(Watch watch) {
+    private boolean removeWatch(Watch watch, String reason) {
         List<String> subscriptions;
         Wire.ClientReport lastReport;
+        String sessionBoot;
         synchronized (watch) {
             if (watch.closed) return false;
             watch.closed = true;
             subscriptions = new ArrayList<>(watch.subscribed);
             lastReport = watch.last;
+            sessionBoot = watch.sessionBoot;
             int beforePending = watch.pending.size();
             watch.subscribed.clear();
             watch.pending.clear();
@@ -972,9 +1003,55 @@ public class Distribution implements ServerInterceptor {
         watches.remove(watch);
         for (String dataSetId : subscriptions) unregister(watch, dataSetId);
         metrics.subscriptionsRemoved(subscriptions.size());
+        scheduleWatchSessionClose(watch.sessionId, watch.scope, watch.instance, watch.clientIp,
+                watch.nodeId, sessionBoot, reason);
         if (!stopped.get()) scheduleDisconnect(watch.scope, watch.instance, watch.clientIp, lastReport);
         metrics.watchClosed();
         return true;
+    }
+
+    /** 异步写入 Watch 会话建立记录；队列满或停机时记录拒绝指标，由目录状态兜底发现。 */
+    private void scheduleWatchSessionOpen(Watch watch) {
+        ThreadPoolExecutor pool = disconnectExecutor;
+        if (pool == null) {
+            metrics.watchSessionOpenRejected();
+            return;
+        }
+        try {
+            pool.execute(() -> {
+                try {
+                    watchSessions.open(watch.sessionId, watch.scope, watch.instance, watch.clientIp, watch.nodeId);
+                } catch (RuntimeException e) {
+                    metrics.watchSessionOpenFailed();
+                    LOG.warn("failed to persist watch session open {}", watch.sessionId, e);
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            metrics.watchSessionOpenRejected();
+        }
+    }
+
+    /** 异步写入 Watch 会话关闭记录；即使分发服务正在停机也必须尝试落库。 */
+    private void scheduleWatchSessionClose(String sessionId, String scope, String instance, String clientIp,
+                                           String nodeId, String boot, String reason) {
+        ThreadPoolExecutor pool = disconnectExecutor;
+        if (pool == null) {
+            metrics.watchSessionCloseRejected();
+            return;
+        }
+        try {
+            pool.execute(() -> {
+                try {
+                    watchSessions.close(sessionId, scope, instance, clientIp, nodeId, boot, reason);
+                } catch (RuntimeException e) {
+                    metrics.watchSessionCloseFailed();
+                    LOG.warn("failed to persist watch session close {} for {}/{}",
+                            sessionId, scope, instance, e);
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            metrics.watchSessionCloseRejected();
+        }
     }
 
     /**
@@ -1079,6 +1156,10 @@ public class Distribution implements ServerInterceptor {
 
         /** 流创建时固定的授权范围和实例名。 */
         final String scope, instance, clientIp;
+        /** 当前 Watch 流独立会话号，用于连接会话目录持久化。 */
+        final String sessionId = UUID.randomUUID().toString();
+        /** 建立该流的分发节点稳定标识。 */
+        final String nodeId;
         /** 建流时使用的客户端凭证摘要，用于凭证轮换时精确匹配并断开对应连接。 */
         final String credentialDigest;
         /** 向客户端推送目标的输出端。 */
@@ -1121,13 +1202,17 @@ public class Distribution implements ServerInterceptor {
         private volatile long lastActivityNanos = System.nanoTime();
         /** 最近通过检查的订阅报告，用于确定需扫描哪些集。 */
         Wire.ClientReport last;
+        /** 最近一次合法报告携带的客户端启动标识，供会话关闭时补齐关联信息。 */
+        volatile String sessionBoot = "";
 
         /** 保存本次建流身份，新连接从空的发送记录开始。 */
-        Watch(String scope, String instance, String clientIp, String credentialDigest, StreamObserver<Wire.Target> out) {
+        Watch(String scope, String instance, String clientIp, String credentialDigest, String nodeId,
+              StreamObserver<Wire.Target> out) {
             this.clientIp = clientIp;
             this.scope = scope;
             this.instance = instance;
             this.credentialDigest = credentialDigest;
+            this.nodeId = nodeId;
             this.out = out;
         }
 
@@ -1138,7 +1223,7 @@ public class Distribution implements ServerInterceptor {
                 validateReport(report);
             } catch (RuntimeException e) {
                 metrics.reportRejected();
-                if (removeWatch(this)) closeWithError(Status.INVALID_ARGUMENT);
+                if (removeWatch(this, "INVALID_REPORT")) closeWithError(Status.INVALID_ARGUMENT);
                 return;
             }
             lastActivityNanos = System.nanoTime();
@@ -1148,6 +1233,7 @@ public class Distribution implements ServerInterceptor {
                 if (closed) return;
                 // 先记录最近报告再提交持久化，确保并发关闭时捕获的下线序号不会落后于已经落库的报告。
                 last = report;
+                sessionBoot = report.getBoot();
                 Set<String> next = new LinkedHashSet<>();
                 for (Wire.Subscription sub : report.getSubscriptionsList()) next.add(sub.getDataSetId());
                 for (String old : subscribed) if (!next.contains(old)) removed.add(old);
@@ -1309,6 +1395,7 @@ public class Distribution implements ServerInterceptor {
             boolean failed = false;
             try {
                 instances.report(scope, clientIp, report);
+                touchWatchSession(report);
                 synchronized (reportLock) {
                     reportFailures = 0;
                     recordPersistedLocked(report);
@@ -1344,6 +1431,16 @@ public class Distribution implements ServerInterceptor {
             }
             if (submitNext) submitReportTask();
             else if (retry) scheduleReportRetry();
+        }
+
+        /** 刷新单条 Watch 会话最近上报时间；失败只记录指标，不触发实例报告重试。 */
+        private void touchWatchSession(Wire.ClientReport report) {
+            try {
+                watchSessions.report(sessionId, scope, instance, clientIp, nodeId, report.getBoot());
+            } catch (RuntimeException e) {
+                metrics.watchSessionReportFailed();
+                LOG.warn("failed to refresh watch session {} for {}/{}", sessionId, scope, instance, e);
+            }
         }
 
         /** 连接关闭或停机时丢弃待落库与待重试报告，阻止已经排队的回调继续写数据库。 */
@@ -1667,7 +1764,7 @@ public class Distribution implements ServerInterceptor {
                 } catch (RuntimeException e) {
                     metrics.targetSendFailed();
                     LOG.warn("failed to send target for {}/{}", scope, dataSetId, e);
-                    if (removeWatch(this)) closeWithError(Status.CANCELLED);
+                    if (removeWatch(this, "SEND_FAILED")) closeWithError(Status.CANCELLED);
                     return SendOutcome.STOP;
                 }
                 synchronized (this) {
@@ -1716,13 +1813,13 @@ public class Distribution implements ServerInterceptor {
         /** 流异常时取消本机跟踪。 */
         @Override
         public void onError(Throwable t) {
-            removeWatch(this);
+            removeWatch(this, "CLIENT_ERROR");
         }
 
         /** 上行结束时移除订阅并结束下行流。 */
         @Override
         public void onCompleted() {
-            if (removeWatch(this)) completeDownstream();
+            if (removeWatch(this, "COMPLETED")) completeDownstream();
         }
     }
 }

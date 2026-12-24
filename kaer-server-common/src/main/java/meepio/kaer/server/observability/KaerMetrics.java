@@ -196,6 +196,24 @@ public class KaerMetrics {
     private final Counter reportDuplicates;
     /** 因站点代次不一致而跳过的旧代次报告数。 */
     private final Counter reportStaleGenerations;
+    /** Watch 会话目录 open 任务因队列满被拒绝的次数。 */
+    private final Counter watchSessionOpenRejected;
+    /** Watch 会话目录 open 写入失败次数。 */
+    private final Counter watchSessionOpenFailures;
+    /** Watch 会话目录 close 任务因队列满被拒绝的次数。 */
+    private final Counter watchSessionCloseRejected;
+    /** Watch 会话目录 close 写入失败次数。 */
+    private final Counter watchSessionCloseFailures;
+    /** Watch 会话目录最近上报时间刷新失败次数。 */
+    private final Counter watchSessionReportFailures;
+    /** Watch 会话目录异常会话扫描置为 STALE 的次数。 */
+    private final Counter watchSessionScanStale;
+    /** Watch 会话目录异常会话扫描失败次数。 */
+    private final Counter watchSessionScanFailures;
+    /** 按保留期清理的已关闭 Watch 会话数。 */
+    private final Counter watchSessionCleanupPurged;
+    /** Watch 会话目录保留期清理失败次数。 */
+    private final Counter watchSessionCleanupFailures;
     /** 副本同步轮次成功数。 */
     private final Counter replicationSyncs;
     /** 副本同步轮次失败数。 */
@@ -298,6 +316,15 @@ public class KaerMetrics {
         presenceDisconnectRejected = counter(registry, "kaer.instance.presence.disconnects.rejected", "快速下线队列已满导致无法调度的次数");
         reportDuplicates = counter(registry, "kaer.instance.reports.duplicates", "被序号校验跳过的重复报告数");
         reportStaleGenerations = counter(registry, "kaer.instance.reports.stale.generations", "被站点代次校验跳过的报告数");
+        watchSessionOpenRejected = counter(registry, "kaer.watch.session.open.rejected", "Watch 会话 open 任务因队列满或停机被拒绝的次数");
+        watchSessionOpenFailures = counter(registry, "kaer.watch.session.open.failures", "Watch 会话 open 写入失败次数");
+        watchSessionCloseRejected = counter(registry, "kaer.watch.session.close.rejected", "Watch 会话 close 任务因队列满或停机被拒绝的次数");
+        watchSessionCloseFailures = counter(registry, "kaer.watch.session.close.failures", "Watch 会话 close 写入失败次数");
+        watchSessionReportFailures = counter(registry, "kaer.watch.session.report.failures", "Watch 会话最近上报时间刷新失败次数");
+        watchSessionScanStale = counter(registry, "kaer.watch.session.scan.stale", "Watch 会话扫描收敛为 STALE 的数量");
+        watchSessionScanFailures = counter(registry, "kaer.watch.session.scan.failures", "Watch 会话异常扫描失败次数");
+        watchSessionCleanupPurged = counter(registry, "kaer.watch.session.cleanup.purged", "按保留期清理的已关闭 Watch 会话数");
+        watchSessionCleanupFailures = counter(registry, "kaer.watch.session.cleanup.failures", "Watch 会话保留期清理失败次数");
         replicationSyncs = counter(registry, "kaer.replication.syncs", "副本同步成功轮次");
         replicationSyncFailures = counter(registry, "kaer.replication.sync.failures", "副本同步失败轮次");
         replicationEventsReplayed = counter(registry, "kaer.replication.events.replayed", "副本重放的发布命令数");
@@ -548,6 +575,24 @@ public class KaerMetrics {
     public void reportDuplicate() { reportDuplicates.increment(); }
     /** 站点代次不一致，跳过旧代次报告。 */
     public void reportStaleGeneration() { reportStaleGenerations.increment(); }
+    /** Watch 会话 open 任务未能进入异步执行队列。 */
+    public void watchSessionOpenRejected() { watchSessionOpenRejected.increment(); }
+    /** Watch 会话 open 写入数据库失败。 */
+    public void watchSessionOpenFailed() { watchSessionOpenFailures.increment(); }
+    /** Watch 会话 close 任务未能进入异步执行队列。 */
+    public void watchSessionCloseRejected() { watchSessionCloseRejected.increment(); }
+    /** Watch 会话 close 写入数据库失败。 */
+    public void watchSessionCloseFailed() { watchSessionCloseFailures.increment(); }
+    /** Watch 会话最近上报时间刷新失败。 */
+    public void watchSessionReportFailed() { watchSessionReportFailures.increment(); }
+    /** Watch 会话扫描将一批异常在线会话收敛为 STALE。 */
+    public void watchSessionStaleClosed(int count) { if (count > 0) watchSessionScanStale.increment(count); }
+    /** Watch 会话异常扫描失败。 */
+    public void watchSessionScanFailed() { watchSessionScanFailures.increment(); }
+    /** Watch 会话保留期清理删除一批已关闭行。 */
+    public void watchSessionPurged(int count) { if (count > 0) watchSessionCleanupPurged.increment(count); }
+    /** Watch 会话保留期清理失败。 */
+    public void watchSessionCleanupFailed() { watchSessionCleanupFailures.increment(); }
 
     /** 标记分发轮询调度已启动并记录启动时间，用于节点健康检查的分发宽限窗口。 */
     public void distributionStarted() {

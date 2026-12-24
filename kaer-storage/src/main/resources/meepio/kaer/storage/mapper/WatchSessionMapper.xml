@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="meepio.kaer.storage.mapper.WatchSessionMapper">
+  <!-- 会话创建只在不存在时插入，避免异步关闭先落库后被晚到的创建任务重新写成在线。 -->
+  <update id="open" databaseId="MySQL">
+    INSERT INTO watch_session(session_id,scope,instance,client_ip,node_id,boot,connected,opened_at,last_report_at,closed_at,close_reason)
+    VALUES(#{sessionId},#{scope},#{instance},#{clientIp},#{nodeId},'',TRUE,CURRENT_TIMESTAMP,NULL,NULL,'')
+    ON DUPLICATE KEY UPDATE session_id=session_id
+  </update>
+  <update id="open">
+    MERGE INTO watch_session w USING
+      (VALUES(#{sessionId},#{scope},#{instance},#{clientIp},#{nodeId})) v(session_id,scope,instance,client_ip,node_id)
+    ON w.session_id=v.session_id
+    WHEN NOT MATCHED THEN INSERT (session_id,scope,instance,client_ip,node_id,boot,connected,opened_at,last_report_at,closed_at,close_reason)
+      VALUES(v.session_id,v.scope,v.instance,v.client_ip,v.node_id,'',TRUE,CURRENT_TIMESTAMP,NULL,NULL,'')
+  </update>
+
+  <!-- 首次报告可能先于异步 open 落库：无行时直接创建在线会话，已关闭会话保持离线。 -->
+  <update id="touch" databaseId="MySQL">
+    INSERT INTO watch_session(session_id,scope,instance,client_ip,node_id,boot,connected,opened_at,last_report_at,closed_at,close_reason)
+    VALUES(#{sessionId},#{scope},#{instance},#{clientIp},#{nodeId},#{boot},TRUE,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,NULL,'')
+    ON DUPLICATE KEY UPDATE
+      last_report_at=IF(connected,CURRENT_TIMESTAMP,last_report_at),
+      boot=IF(connected,VALUES(boot),boot)
+  </update>
+  <update id="touch">
+    MERGE INTO watch_session w USING
+      (VALUES(#{sessionId},#{scope},#{instance},#{clientIp},#{nodeId},#{boot}))
+        v(session_id,scope,instance,client_ip,node_id,boot)
+    ON w.session_id=v.session_id
+    WHEN MATCHED AND w.connected=TRUE THEN UPDATE SET
+      last_report_at=CURRENT_TIMESTAMP, boot=v.boot
+    WHEN NOT MATCHED THEN INSERT (session_id,scope,instance,client_ip,node_id,boot,connected,opened_at,last_report_at,closed_at,close_reason)
+      VALUES(v.session_id,v.scope,v.instance,v.client_ip,v.node_id,v.boot,TRUE,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,NULL,'')
+  </update>
+
+  <update id="touchBatch">
+    UPDATE watch_session
+    SET last_report_at=CURRENT_TIMESTAMP,
+        boot=CASE session_id
+          <foreach collection="touches" item="t">WHEN #{t.sessionId} THEN #{t.boot} </foreach>
+          ELSE boot END
+    WHERE connected=TRUE AND session_id IN
+      <foreach collection="touches" item="t" open="(" separator="," close=")">#{t.sessionId}</foreach>
+  </update>
+
+  <update id="close" databaseId="MySQL">
+    INSERT INTO watch_session(session_id,scope,instance,client_ip,node_id,boot,connected,opened_at,last_report_at,closed_at,close_reason)
+    VALUES(#{sessionId},#{scope},#{instance},#{clientIp},#{nodeId},#{boot},FALSE,CURRENT_TIMESTAMP,NULL,CURRENT_TIMESTAMP,#{reason})
+    ON DUPLICATE KEY UPDATE
+      closed_at=IF(connected,CURRENT_TIMESTAMP,closed_at),
+      close_reason=IF(connected,#{reason},close_reason),
+      connected=FALSE
+  </update>
+  <update id="close">
+    MERGE INTO watch_session w USING
+      (VALUES(#{sessionId},#{scope},#{instance},#{clientIp},#{nodeId},#{boot},#{reason}))
+        v(session_id,scope,instance,client_ip,node_id,boot,reason)
+    ON w.session_id=v.session_id
+    WHEN MATCHED AND w.connected=TRUE THEN UPDATE SET
+      connected=FALSE, closed_at=CURRENT_TIMESTAMP, close_reason=v.reason
+    WHEN NOT MATCHED THEN INSERT (session_id,scope,instance,client_ip,node_id,boot,connected,opened_at,last_report_at,closed_at,close_reason)
+      VALUES(v.session_id,v.scope,v.instance,v.client_ip,v.node_id,v.boot,FALSE,CURRENT_TIMESTAMP,NULL,CURRENT_TIMESTAMP,v.reason)
+  </update>
+
+  <select id="list" resultType="map">
+    SELECT w.session_id AS SESSION_ID, w.scope AS SCOPE, w.instance AS INSTANCE, w.client_ip AS CLIENT_IP,
+      w.node_id AS NODE_ID, w.boot AS BOOT, w.connected AS CONNECTED,
+      w.opened_at AS OPENED_AT, w.last_report_at AS LAST_REPORT_AT, w.closed_at AS CLOSED_AT,
+      w.close_reason AS CLOSE_REASON,
+      CASE WHEN w.connected=TRUE AND COALESCE(w.last_report_at,w.opened_at)
+          &gt;= TIMESTAMPADD(SECOND,-#{activeSeconds},CURRENT_TIMESTAMP) THEN 'ONLINE' ELSE 'OFFLINE' END AS STATUS
+    FROM watch_session w
+    WHERE w.scope=#{scope}
+      <if test="dataSetId != null">
+        AND EXISTS (SELECT 1 FROM instance_report r WHERE r.scope=w.scope AND r.name=#{dataSetId}
+          AND r.instance=w.instance AND r.boot=w.boot AND r.connected=TRUE)
+      </if>
+      <if test="instance != null">AND w.instance=#{instance}</if>
+      <if test="nodeId != null">AND w.node_id=#{nodeId}</if>
+      <if test="activeOnly">
+        AND w.connected=TRUE
+        AND COALESCE(w.last_report_at,w.opened_at) &gt;= TIMESTAMPADD(SECOND,-#{activeSeconds},CURRENT_TIMESTAMP)
+      </if>
+    ORDER BY w.opened_at DESC, w.session_id DESC LIMIT #{limit} OFFSET #{offset}
+  </select>
+
+  <update id="closeStale">
+    UPDATE watch_session SET connected=FALSE, closed_at=CURRENT_TIMESTAMP, close_reason='STALE'
+    WHERE connected=TRUE
+      AND COALESCE(last_report_at,opened_at) &lt; TIMESTAMPADD(SECOND,-#{activeSeconds},CURRENT_TIMESTAMP)
+  </update>
+
+  <delete id="purgeClosed">
+    DELETE FROM watch_session
+    WHERE connected=FALSE AND closed_at IS NOT NULL
+      AND closed_at &lt; TIMESTAMPADD(DAY,-#{days},CURRENT_TIMESTAMP)
+    LIMIT 500
+  </delete>
+</mapper>
