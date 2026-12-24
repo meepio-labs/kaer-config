@@ -130,7 +130,13 @@ public class Replication {
     }
     /** 按集追赶上游修订。命令的预期修订必须等于本地进度，否则停止本轮，防止跳过中间操作。 */
     void sync() throws Exception {
-        if (!"REPLICA".equals(sites.state(replicaScope).role)) return;
+        if (!"REPLICA".equals(sites.state(replicaScope).role)) {
+            // 已封写或提升为主站后不再追赶复制，健康检查不应继续把本节点当作复制中的副本。
+            metrics.replicationStopped();
+            return;
+        }
+        // 副本进入或恢复复制跟随状态；仅状态切换时记录宽限起点，避免每轮刷新。
+        metrics.replicationStarted();
         long started=System.nanoTime();
         try {
             Index remote=get("",Index.class);
@@ -184,5 +190,8 @@ public class Replication {
         }
     }
     /** 停止复制调度器。 */
-    @PreDestroy public void stop() { worker.shutdownNow(); }
+    @PreDestroy public void stop() {
+        metrics.replicationStopped();
+        worker.shutdownNow();
+    }
 }

@@ -224,6 +224,8 @@ public class Distribution implements ServerInterceptor {
         // 允许测试缩短轮询间隔，但限制最小 10 毫秒，避免配置错误形成忙循环。
         long poll = Math.max(10L, pollMillis);
         timer.scheduleWithFixedDelay(this::poll, poll, poll, TimeUnit.MILLISECONDS);
+        // 分发轮询调度已启动，健康检查据此启用分发鲜度判定并开始计算启动宽限窗口。
+        metrics.distributionStarted();
     }
 
     /** 返回系统实际分配的监听端口。 */
@@ -262,6 +264,8 @@ public class Distribution implements ServerInterceptor {
         metrics.setRetryQueue(0);
         metrics.setReconcileQueue(0);
         metrics.setChangeCursor(changeCursor);
+        // 轮询调度已停止，健康检查不再把该进程视为分发节点。
+        metrics.distributionStopped();
     }
 
     /** 认证 token 并校验实例头，将授权 scope 和实例标识放入调用上下文。 */

@@ -1,0 +1,53 @@
+# Kaer 配置中心 Prometheus 抓取示例。
+# 生产环境请按实际节点地址、抓取间隔和凭证文件路径调整。
+# 默认情况下控制面监听 8080、分发面监听 8081，一体化 server 监听 8080；
+# 若节点配置为 server.address=127.0.0.1，需要改为可被采集器访问的地址或通过 sidecar/端口转发抓取。
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - alerts.yml
+
+# 指标端点默认要求管理员 Bearer 凭证（kaer.metrics.require-auth=true）。
+# 将 kaer.admins 中任一条目的令牌写入 credentials_file，并限制文件权限为 600。
+# 仅在受控内网或采集器无法携带凭证时，才考虑在节点配置 kaer.metrics.require-auth=false 并移除 authorization。
+scrape_configs:
+  - job_name: kaer-control
+    metrics_path: /internal/metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/kaer-admin-token
+    static_configs:
+      - targets:
+          - kaer-control:8080
+        labels:
+          kaer_node: control-1
+
+  - job_name: kaer-distributor
+    metrics_path: /internal/metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/kaer-admin-token
+    static_configs:
+      - targets:
+          - kaer-distributor:8081
+        labels:
+          kaer_node: distributor-1
+
+  # 一体化 kaer-server 同时承担控制面与分发面，默认 HTTP 端口为 8080。
+  # 如果仍使用一体化部署，启用以下任务并删除上面的拆分任务即可：
+  #
+  # - job_name: kaer-server
+  #   metrics_path: /internal/metrics
+  #   authorization:
+  #     type: Bearer
+  #     credentials_file: /etc/prometheus/kaer-admin-token
+  #   static_configs:
+  #     - targets:
+  #         - kaer-server:8080
+  #       labels:
+  #         kaer_node: server-1
+
+  # 可选：通过 blackbox_exporter 探测就绪端点，探针地址为 http://<kaer-node>:<http-port>/internal/health/ready。
+  # 正常返回 200，数据库或后台任务异常返回 503；存活探针地址为 /internal/health/live。

@@ -28,7 +28,7 @@ java -jar kaer-server/target/kaer-server-0.1.0.jar
 | 控制面 | `meepio.kaer.control.KaerControlApplication` | `kaer-control/target/kaer-control-0.1.0-exec.jar` | HTTP `8080` | 管理 API、草稿审批、发布/回滚、复制与实例查询 |
 | 分发面 | `meepio.kaer.distributor.KaerDistributorApplication` | `kaer-distributor/target/kaer-distributor-0.1.0-exec.jar` | gRPC `9080`，HTTP `8081` | 客户端 `Watch` / `GetSnapshot`、目标缓存、实例上报与在线状态维护 |
 
-拆分部署时两个进程必须连接同一个 MySQL 库，并配置相同的 `kaer.admins` 与 `kaer.clients` 凭证。两个进程各自暴露 `GET /internal/metrics`，控制面默认在 `8080`，分发面默认在 `8081`，采集器需要分别抓取。`kaer-console` 仍只反向代理控制面的 `8080`，客户端仍直连分发面的 `9080`（或后续注册中心发现返回的地址）。
+拆分部署时两个进程必须连接同一个 MySQL 库，并配置相同的 `kaer.admins` 与 `kaer.clients` 凭证。两个进程各自暴露 `GET /internal/metrics`，控制面默认在 `8080`，分发面默认在 `8081`，采集器需要分别抓取。两个进程同时提供 `/internal/health/live` 与 `/internal/health/ready` 健康检查，仓库 `config/observability` 目录提供 Prometheus 抓取配置、告警规则和 Grafana 大盘示例。`kaer-console` 仍只反向代理控制面的 `8080`，客户端仍直连分发面的 `9080`（或后续注册中心发现返回的地址）。
 
 本机 H2 文件模式只建议用于一体化 `kaer-server`，不要让控制面和分发面两个进程同时打开同一个 H2 文件。两个独立进程各自启动示例如下：
 
@@ -36,6 +36,43 @@ java -jar kaer-server/target/kaer-server-0.1.0.jar
 java -jar kaer-control/target/kaer-control-0.1.0-exec.jar --spring.profiles.active=mysql --spring.sql.init.mode=never
 java -jar kaer-distributor/target/kaer-distributor-0.1.0-exec.jar --spring.profiles.active=mysql --spring.sql.init.mode=never
 ```
+
+## 健康检查与监控
+
+服务端内置轻量健康检查与 Prometheus 指标，无需额外引入 Actuator。
+
+| 端点 | 默认鉴权 | 说明 |
+| --- | --- | --- |
+| `GET /internal/health/live` | 无 | 存活检查。进程能够响应请求即返回 200，不访问数据库、复制链路或其它外部依赖。 |
+| `GET /internal/health/ready` | 无 | 就绪检查。检查数据库连通性，以及本节点实际启用的分发轮询和副本复制是否在有效时间窗内成功运行；全部正常返回 200，否则返回 503，响应体保留 `checks` 分项。 |
+| `GET /internal/health` | 无 | 与 `/internal/health/ready` 等价的聚合入口。 |
+| `GET /internal/metrics` | 管理员 Bearer | 标准 Prometheus 文本格式，复用 `kaer.admins` 中的管理令牌。 |
+
+控制面不启用分发和复制检查，分发面启用分发鲜度检查，副本节点启用复制鲜度检查，主站或已提升节点跳过复制检查。数据库探测在独立线程执行并受 `kaer.health.db-timeout-ms` 限制，同一时刻最多一个在途探测，探针不会在数据库异常时堆积。响应只返回状态与时间差，不携带异常消息或连接信息。
+
+可观测性相关配置：
+
+| 配置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `kaer.node.role` | 空 | 控制面为 `control`、分发面为 `distributor`、一体化节点为 `server`；非空时作为公共标签 `kaer_role` 写入全部指标。 |
+| `kaer.health.enabled` | `true` | 关闭后三个健康检查端点均返回 404。 |
+| `kaer.health.require-auth` | `false` | 设为 `true` 后健康检查同样要求管理员 Bearer 凭证，适合不希望在管理端口暴露探针的部署。 |
+| `kaer.health.db-timeout-ms` | `1000` | 单次数据库就绪探测等待上限（毫秒）。 |
+| `kaer.health.distribution-max-stale-ms` | `30000` | 分发节点最近一次成功轮询距当前的最大允许间隔。 |
+| `kaer.health.replication-max-stale-ms` | `30000` | 副本节点最近一次成功复制距当前的最大允许间隔。 |
+| `kaer.metrics.enabled` | `true` | 关闭后指标端点返回 404。 |
+| `kaer.metrics.require-auth` | `true` | 仅在受控内网或采集器无法携带凭证时关闭。 |
+
+指标除业务链路指标外，还绑定 JVM 类加载、编译、GC、堆压力、内存、线程、CPU、运行时长和 HikariCP 连接池指标（active、idle、pending、acquire、usage、timeout 等），并暴露 `kaer.distribution.active`、`kaer.replication.active` 两个 0/1 状态仪表，供告警区分节点职责，避免控制面或主站因未运行对应后台任务而误报。
+
+仓库 `config/observability` 提供可直接改造的采集模板：
+
+- `prometheus.yml`：分别抓取控制面与分发面，并加载告警规则。
+- `alerts.yml`：节点不可达、分发轮询过期或失败、队列积压、目标通知失败、实例上报持久化失败、复制落后、JVM 堆与 HikariCP 连接池告警示例。
+- `grafana-dashboard.json`：覆盖连接与订阅、分发队列、轮询与快照耗时、压缩、缓存、实例上报、复制、连接池与 JVM 的 Grafana 大盘。
+- `README.md`：令牌文件、抓取地址与容器探针配置说明。
+
+`server.address` 默认是 `127.0.0.1`。若 Prometheus 从其它主机抓取，需要把节点 HTTP 地址配置为可访问的网卡地址，或在同机部署 sidecar，并同时评估管理端口的访问控制。
 
 ## 本机 MySQL 调试入口
 
@@ -367,7 +404,7 @@ kaer.replica.token=${KAER_PEER_TOKEN}
 
 服务端同时按模块和包职责划分：`kaer-server-common` 提供 `auth`、`support`、共享 `release` 模型与快照、`instance` 在线状态和 `observability`；`kaer-control` 提供 `api`、`draft`、发布 `release` 和 `site`；`kaer-distributor` 提供 `distribution` 与实例维护定时任务。各模块继续使用 `meepio.kaer.server` 包路径，以保持内部可见性、现有测试导入和 Spring 组件扫描一致。存储层按 `mapper` 与 `model` 分包。`kaer-client` 暂保持单一包，`ChangeDispatcher`、`ObjectBindings`、`SnapshotCache` 等内部状态机依赖包私有可见性，拆包会把这些实现暴露为 public API。控制台当前只有 4 个类，协议模块是生成源码，均暂不增加层级。
 
-[正式架构设计](docs/架构设计.md)（v1.5，2026-12-24）补充了控制面/分发面进程拆分、当前通知链路与协议、`target_change` 增量游标与订阅索引协作、百分比/IP 灰度实现、可靠性机制和上线前已知边界。本实现已覆盖发布、订阅、灰度、审批、回滚和只读副本的核心链路。企业 OIDC 登录与目录同步、完整租户/成员/RBAC 工作台、机房 ACK 汇总、自动故障切主、生产容量与灾备验收仍在设计范围内。协议当前支持整集发布及字段删除；已支持人工接管发布代次，配置集撤销墓碑待实现。
+[正式架构设计](docs/架构设计.md)（v1.6，2026-12-24）补充了控制面/分发面进程拆分、当前通知链路与协议、`target_change` 增量游标与订阅索引协作、百分比/IP 灰度实现、可靠性机制和上线前已知边界。本实现已覆盖发布、订阅、灰度、审批、回滚和只读副本的核心链路。企业 OIDC 登录与目录同步、完整租户/成员/RBAC 工作台、机房 ACK 汇总、自动故障切主、生产容量与灾备验收仍在设计范围内。协议当前支持整集发布及字段删除；已支持人工接管发布代次，配置集撤销墓碑待实现。
 ### 控制台变更对比与实例 IP
 
 编辑字段时会按 key、格式和文本对比加载时的快照。发布记录可任选两个内容版本逐项比较。编辑期间控制台每 15 秒检查一次当前配置集修订，发现新发布时保留当前输入并提供远端差异入口。实例回报的客户端 IP 来自 gRPC 连接对端；穿过四层代理时可能显示代理地址。老报告在该客户端再次上报后补齐。升级已有 MySQL 库时先执行 kaer-storage/src/main/resources/migrations/mysql-add-instance-ip.sql 一次，再启动新版 Server。

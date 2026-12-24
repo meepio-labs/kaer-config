@@ -1,0 +1,53 @@
+# Kaer 可观测性采集与告警示例
+
+本目录提供 Kaer 节点指标的 Prometheus 抓取配置、告警规则和 Grafana 大盘示例，配合服务端内置的 /internal/health* 与 /internal/metrics 端点使用。
+
+## 端点与配置
+
+| 端点 | 用途 | 默认鉴权 | 说明 |
+| --- | --- | --- | --- |
+| GET /internal/health/live | 存活检查 | 无 | 进程可响应即返回 200，不访问数据库或其它依赖 |
+| GET /internal/health/ready | 就绪检查 | 无 | 检查数据库、已启用的分发轮询和副本复制；全部正常返回 200，否则返回 503，响应体保留 checks 分项 |
+| GET /internal/health | 聚合健康检查 | 无 | 与 /internal/health/ready 一致 |
+| GET /internal/metrics | Prometheus 文本指标 | 管理员 Bearer | 默认 kaer.metrics.require-auth=true，复用 kaer.admins 中的任一条目 |
+
+相关服务端配置：
+
+| 配置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| kaer.node.role | 空 | 控制面为 control、分发面为 distributor、一体化节点为 server；非空时作为公共标签 kaer_role 写入全部指标 |
+| kaer.health.enabled | true | 关闭后健康检查端点返回 404 |
+| kaer.health.require-auth | false | 设为 true 后健康检查同样要求管理员 Bearer 凭证 |
+| kaer.health.db-timeout-ms | 1000 | 单次数据库就绪探测等待上限 |
+| kaer.health.distribution-max-stale-ms | 30000 | 分发节点最近一次成功轮询的最大允许间隔 |
+| kaer.health.replication-max-stale-ms | 30000 | 副本节点最近一次成功复制的最大允许间隔 |
+| kaer.metrics.enabled | true | 关闭后指标端点返回 404 |
+| kaer.metrics.require-auth | true | 仅在受控内网或采集器无法携带凭证时关闭 |
+
+> server.address 默认是 127.0.0.1。若 Prometheus 从其它主机抓取，需要把节点 HTTP 地址配置为可访问的网卡地址或使用 sidecar/端口转发，并同时评估管理端口的访问控制。
+
+## 文件说明
+
+- prometheus.yml：分别抓取控制面（默认 8080）与分发面（默认 8081）的 /internal/metrics，并加载 alerts.yml。
+- alerts.yml：节点不可达、分发轮询过期/失败、队列积压、目标通知失败、实例报告持久化失败、跨机房复制落后、JVM 堆与 HikariCP 连接池告警示例。
+- grafana-dashboard.json：Grafana 大盘，覆盖连接与订阅、分发队列、轮询/快照耗时、压缩、缓存、实例上报、复制、HikariCP 与 JVM 指标。
+
+## 使用步骤
+
+1. 将 kaer.admins 中任一条目的令牌写入采集器可读文件，并限制权限：
+
+    printf '%s' '<admin-token>' > /etc/prometheus/kaer-admin-token
+    chmod 600 /etc/prometheus/kaer-admin-token
+
+2. 按实际节点地址修改 prometheus.yml 中的 targets 和 credentials_file。Prometheus 配置文件中 rule_files 使用相对路径时，以 prometheus.yml 所在目录解析。
+3. 重载 Prometheus 后，在 Prometheus 的 Targets 页面确认 kaer-control 与 kaer-distributor 均为 UP。
+4. 在 Grafana 中导入 grafana-dashboard.json，选择对应的 Prometheus 数据源；页面顶部可按 kaer_role 过滤控制面、分发面或一体化节点。
+5. 容器编排场景可将 /internal/health/live 配置为 livenessProbe，将 /internal/health/ready 配置为 readinessProbe。默认探针无需凭证，响应不包含异常消息或连接串。
+
+## 告警规则说明
+
+- 告警使用指标公共标签 kaer_role 区分节点职责；控制面没有分发调度、主站没有复制跟随时检查项不会触发误报。
+- KaerNodeDown 依赖 Prometheus 的 up 指标，抓取失败即触发。
+- 分发与复制鲜度告警分别依据最近一次成功轮询/同步时间戳，默认阈值 30 秒/60 秒，与节点健康检查的 kaer.health.*-max-stale-ms 可独立调整。
+- 队列积压、失败计数等阈值是示例值，生产上线前请结合在线连接规模、发布频率和压测结果校准。
+- JVM 堆使用率、HikariCP 等待连接与连接超时告警依赖本批次新增的运行时指标和连接池指标。
