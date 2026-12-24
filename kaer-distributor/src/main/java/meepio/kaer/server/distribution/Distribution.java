@@ -21,7 +21,6 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import javax.annotation.PostConstruct;
 import javax.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Value;
@@ -110,6 +109,17 @@ public class Distribution implements ServerInterceptor {
         thread.setDaemon(true);
         return thread;
     });
+    /**
+     * 实例报告落库失败后的退避调度器。
+     *
+     * <p>只负责按延迟把重试任务提交到有界报告线程池，不在调度线程执行数据库操作。每个连接同一时刻最多保留
+     * 一个重试任务，避免数据库故障期间形成忙循环或重复调度。</p>
+     */
+    private final ScheduledExecutorService reportRetryScheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "kaer-distribution-report-retry");
+        thread.setDaemon(true);
+        return thread;
+    });
     /** 保存订阅方最近报告的拉取、生效及错误状态。 */
     private final PresenceService instances;
     /** 把客户端 Bearer 凭证映射为其授权范围。 */
@@ -157,6 +167,10 @@ public class Distribution implements ServerInterceptor {
     @Value("${kaer.distribution.report-threads:2}") int reportThreads = 2;
     /** 异步持久化实例报告的队列容量；队列满时保留最新报告，等待下一次心跳覆盖重试。 */
     @Value("${kaer.distribution.report-queue:2048}") int reportQueueCapacity = 2048;
+    /** 实例报告落库失败后的首次重试延迟毫秒，后续按指数退避增长。 */
+    @Value("${kaer.distribution.report-retry-base-ms:1000}") long reportRetryBaseMillis = 1000;
+    /** 实例报告落库失败后的最大重试延迟毫秒，避免长期故障时无限拉长恢复时间或形成忙循环。 */
+    @Value("${kaer.distribution.report-retry-max-ms:30000}") long reportRetryMaxMillis = 30000;
     /** 上一次全量核对时间，只由调度线程读写。 */
     private long lastReconcileAt;
     /** gRPC 服务监听地址。 */
@@ -251,6 +265,7 @@ public class Distribution implements ServerInterceptor {
         access.removeRevocationListener(revocationListener);
         timer.shutdownNow();
         notifyJitterScheduler.shutdownNow();
+        reportRetryScheduler.shutdownNow();
         ThreadPoolExecutor pool = dispatch;
         if (pool != null) pool.shutdownNow();
         Server currentServer = server;
@@ -699,6 +714,8 @@ public class Distribution implements ServerInterceptor {
             watch.last = null;
             watch.wakeAgain.set(false);
         }
+        // 上行流结束后不再保留报告或退避任务，避免客户端重连后旧连接继续写数据库。
+        watch.clearReportState();
         watches.remove(watch);
         for (String dataSetId : subscriptions) unregister(watch, dataSetId);
         metrics.subscriptionsRemoved(subscriptions.size());
@@ -751,12 +768,16 @@ public class Distribution implements ServerInterceptor {
         private final AtomicBoolean scheduled = new AtomicBoolean();
         /** 任务执行期间是否又收到新的失效/变更标记，确保发送完当前批后继续刷新最新计划。 */
         private final AtomicBoolean wakeAgain = new AtomicBoolean();
+        /** 保护待落库报告、重试调度状态和连续失败次数，避免上行回调与持久化线程交错。 */
+        private final Object reportLock = new Object();
         /** 最近一份尚未异步落库的实例报告；连续心跳只保留最新一份，降低数据库写入压力。 */
-        private final AtomicReference<Wire.ClientReport> pendingReport = new AtomicReference<>();
-        /** 是否已有报告持久化任务在执行或排队，保证同一连接的报告按顺序串行落库。 */
-        private final AtomicBoolean reportScheduled = new AtomicBoolean();
+        private Wire.ClientReport pendingReport;
+        /** 是否已有落库任务、排队任务或重试定时器，保证同一连接最多保留一个调度。 */
+        private boolean reportScheduled;
+        /** 连续落库或调度失败次数，仅用于计算有界指数退避，成功落库后归零。 */
+        private int reportFailures;
         /** 流是否已结束，结束后拒绝新的订阅注册和目标发送。 */
-        private boolean closed;
+        private volatile boolean closed;
         /** 最近通过检查的订阅报告，用于确定需扫描哪些集。 */
         Wire.ClientReport last;
 
@@ -829,53 +850,140 @@ public class Distribution implements ServerInterceptor {
          * 实例状态始终以最新序号和最新生效版本为准，被合并的旧报告无需再写库。</p>
          */
         private void offerReport(Wire.ClientReport report) {
-            Wire.ClientReport previous = pendingReport.getAndSet(report);
-            if (previous != null) {
-                metrics.reportCoalesced();
+            boolean submit = false;
+            synchronized (reportLock) {
+                if (closed || stopped.get()) return;
+                if (pendingReport != null) metrics.reportCoalesced();
+                pendingReport = report;
+                if (!reportScheduled) {
+                    reportScheduled = true;
+                    submit = true;
+                }
             }
-            if (reportScheduled.compareAndSet(false, true)) {
-                scheduleReport();
-            }
+            if (submit) submitReportTask();
         }
 
-        /** 把报告持久化任务提交到独立线程池；线程池满时保留最新报告，等待下一次心跳覆盖后重试。 */
-        private void scheduleReport() {
+        /** 把报告持久化任务提交到有界线程池；队列满时保留最新报告并走同一套退避重试。 */
+        private void submitReportTask() {
             ThreadPoolExecutor pool = reportExecutor;
-            if (stopped.get() || pool == null) {
-                reportScheduled.set(false);
-                return;
+            synchronized (reportLock) {
+                if (stopped.get() || closed || pendingReport == null || pool == null) {
+                    pendingReport = null;
+                    reportScheduled = false;
+                    return;
+                }
             }
             try {
                 pool.execute(this::drainReports);
             } catch (RejectedExecutionException e) {
-                reportScheduled.set(false);
                 metrics.reportQueueRejected();
+                scheduleReportRetry();
+            }
+        }
+
+        /** 在退避定时器触发后重新尝试提交落库任务，单个连接仍只保留一个调度。 */
+        private void submitRetriedReport() {
+            if (stopped.get() || closed) {
+                clearReportState();
+                return;
+            }
+            submitReportTask();
+        }
+
+        /** 计算有界指数退避并在半程到满程之间随机抖动，避免大量连接在数据库恢复瞬间同时重试。 */
+        private long nextReportRetryDelayLocked() {
+            long base = Math.max(10L, reportRetryBaseMillis);
+            long cap = Math.max(base, reportRetryMaxMillis);
+            long delay = base;
+            int doublings = Math.min(Math.max(0, reportFailures - 1), 16);
+            for (int i = 0; i < doublings && delay < cap; i++) {
+                delay = delay > cap / 2 ? cap : delay * 2;
+            }
+            long half = Math.max(1L, delay / 2);
+            return half + ThreadLocalRandom.current().nextLong(delay - half + 1);
+        }
+
+        /** 保持 reportScheduled 为 true 并安排一次延迟重试，确保关闭或停机后不再发起数据库写入。 */
+        private void scheduleReportRetry() {
+            long delay;
+            synchronized (reportLock) {
+                if (stopped.get() || closed || pendingReport == null) {
+                    pendingReport = null;
+                    reportScheduled = false;
+                    return;
+                }
+                reportFailures++;
+                delay = nextReportRetryDelayLocked();
+            }
+            try {
+                reportRetryScheduler.schedule(this::submitRetriedReport, delay, TimeUnit.MILLISECONDS);
+            } catch (RejectedExecutionException e) {
+                metrics.reportQueueRejected();
+                clearReportState();
             }
         }
 
         /**
          * 异步持久化最新一份实例报告。
          *
-         * <p>写入失败不关闭长连接，也不回滚已经更新的本地订阅索引；保留的 pendingReport 会在下一次心跳
-         * 到达时被新报告覆盖并再次调度，避免数据库短暂抖动误杀正常的配置分发连接。</p>
+         * <p>写入失败不关闭长连接，也不回滚已经更新的本地订阅索引。尚未有更新报告时把本次失败报告放回槽位，
+         * 按有界指数退避自动重试；若写入期间已有更新报告到达，则直接用更新报告覆盖，保证最终状态仍是最新语义。</p>
          */
         private void drainReports() {
+            Wire.ClientReport report;
+            synchronized (reportLock) {
+                if (stopped.get() || closed) {
+                    pendingReport = null;
+                    reportScheduled = false;
+                    return;
+                }
+                report = pendingReport;
+                pendingReport = null;
+                if (report == null) {
+                    reportScheduled = false;
+                    return;
+                }
+            }
+            boolean failed = false;
             try {
-                Wire.ClientReport report = pendingReport.getAndSet(null);
-                if (report == null) return;
-                try {
-                    instances.report(scope, clientIp, report);
-                } catch (RuntimeException e) {
-                    metrics.reportPersistFailed();
-                    LOG.warn("failed to persist instance report for {}/{}", scope, instance, e);
+                instances.report(scope, clientIp, report);
+                synchronized (reportLock) {
+                    reportFailures = 0;
                 }
-            } finally {
-                reportScheduled.set(false);
-                // 写入期间如果又有新报告到达，重新提交一次任务；服务关闭后不再发起新的调度。
-                if (!stopped.get() && pendingReport.get() != null
-                        && reportScheduled.compareAndSet(false, true)) {
-                    scheduleReport();
+            } catch (RuntimeException e) {
+                failed = true;
+                metrics.reportPersistFailed();
+                LOG.warn("failed to persist instance report for {}/{}", scope, instance, e);
+            }
+            boolean submitNext = false;
+            boolean retry = false;
+            synchronized (reportLock) {
+                if (stopped.get() || closed) {
+                    pendingReport = null;
+                    reportScheduled = false;
+                    return;
                 }
+                if (failed) {
+                    // 写入期间若有新报告到达，保留新报告；否则恢复本次失败报告，避免必须等到下一次心跳才能补救。
+                    if (pendingReport == null) pendingReport = report;
+                    retry = true;
+                } else if (pendingReport != null) {
+                    // 写入期间到达的更新报告保留在当前槽位，继续复用唯一调度立即落库。
+                    submitNext = true;
+                } else {
+                    reportScheduled = false;
+                }
+            }
+            if (submitNext) submitReportTask();
+            else if (retry) scheduleReportRetry();
+        }
+
+        /** 连接关闭或停机时丢弃待落库与待重试报告，阻止已经排队的回调继续写数据库。 */
+        private void clearReportState() {
+            synchronized (reportLock) {
+                pendingReport = null;
+                reportScheduled = false;
+                reportFailures = 0;
             }
         }
 
