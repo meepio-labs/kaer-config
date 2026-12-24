@@ -10,6 +10,9 @@ import io.grpc.stub.ServerCalls;
 import io.grpc.stub.StreamObserver;
 import meepio.kaer.protocol.Rpc;
 import meepio.kaer.protocol.Wire;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.List;
@@ -382,6 +385,54 @@ public class KaerClientFetchTest {
                 assertEquals("CACHE_REVOKED", health.lastError);
                 assertFalse(health.hasSnapshot());
             }
+        } finally {
+            server.shutdownNow();
+        }
+    }
+
+    /** 墓碑异步落盘失败应保留健康错误；同一撤销目标再次到达时允许重试并恢复健康。 */
+    @Test public void revocationTombstoneFailureIsExposedAndRetried() throws Exception {
+        AtomicReference<StreamObserver<Wire.Target>> downstream = new AtomicReference<>();
+        Server server = ServerBuilder.forPort(0)
+                .addService(ServerServiceDefinition.builder(Rpc.SERVICE)
+                        .addMethod(Rpc.WATCH, ServerCalls.asyncBidiStreamingCall(out -> {
+                            downstream.set(out);
+                            return new StreamObserver<Wire.ClientReport>() {
+                                private boolean sent;
+                                @Override public void onNext(Wire.ClientReport report) {
+                                    if (sent) return;
+                                    sent = true;
+                                    out.onNext(target("order", 1, "source=order"));
+                                }
+                                @Override public void onError(Throwable failure) { }
+                                @Override public void onCompleted() { out.onCompleted(); }
+                            };
+                        }))
+                        .addMethod(Rpc.FETCH, ServerCalls.asyncUnaryCall((Wire.Target request, StreamObserver<Wire.Snapshot> out) -> {
+                            out.onNext(snapshot(request, "source=order"));
+                            out.onCompleted();
+                        })).build())
+                .build().start();
+        Path blockedCache = cache.getRoot().toPath()
+                .resolve(Rpc.digest("test/tombstone-failure".getBytes(StandardCharsets.UTF_8)));
+        Files.createFile(blockedCache);
+        try (KaerClient client = new KaerClient(new DirectEndpoints("127.0.0.1:" + server.getPort()),
+                "test", "tombstone-failure", false, cache.getRoot().toPath())) {
+            client.subscribe("order");
+            KaerConfig order = client.getConfig("order");
+            client.start(5000, 0);
+            assertEquals("order", order.getRequired("source"));
+
+            downstream.get().onNext(revokedTarget("order", 1, 2));
+            waitUntil(() -> order.health().loadState == ConfigHealth.LoadState.REVOKED
+                    && "TOMBSTONE_FAILED".equals(order.health().lastError));
+            assertFalse(order.health().isHealthy());
+
+            Files.delete(blockedCache);
+            Files.createDirectories(blockedCache);
+            downstream.get().onNext(revokedTarget("order", 1, 2));
+            waitUntil(() -> order.health().isHealthy() && order.health().lastError.isEmpty());
+            assertTrue(Files.exists(blockedCache.resolve("order.tombstone")));
         } finally {
             server.shutdownNow();
         }

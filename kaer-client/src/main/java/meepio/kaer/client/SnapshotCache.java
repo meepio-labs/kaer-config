@@ -11,7 +11,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 /** 本地缓存封装。时间戳、部署身份、数据集和完整目标都参与认证，避免文件改名或修改时间延长有效期。 */
-final class SnapshotCache {
+class SnapshotCache implements SnapshotCacheWriter.Store {
     /** 单个本地缓存文件允许读取的最大字节数，默认 64 MiB，与服务端 SnapshotContentCache 默认单节点总容量一致。 */
     static final long DEFAULT_MAX_FILE_BYTES = 64L * 1024L * 1024L;
 
@@ -57,7 +57,7 @@ final class SnapshotCache {
         RevokedException(String id) { super("Cache revoked: " + id); }
     }
 
-    void save(String id, Wire.Snapshot snapshot) throws IOException {
+    @Override public void save(String id, Wire.Snapshot snapshot) throws IOException {
         Wire.Target tombstone = readTombstone(id);
         if (tombstone != null && compareTarget(snapshot.getTarget(), tombstone) <= 0)
             throw new IOException("Cache target does not supersede tombstone");
@@ -107,7 +107,7 @@ final class SnapshotCache {
     /**
      * 持久化撤销墓碑并删除旧快照。先写墓碑再删缓存，即使删文件失败，后续读取也会被高水位拦住。
      */
-    void revoke(String id, Wire.Target target) throws IOException {
+    @Override public void revoke(String id, Wire.Target target) throws IOException {
         validateTombstone(id, target);
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         DataOutputStream payload = new DataOutputStream(bytes);

@@ -19,8 +19,8 @@ import java.util.logging.Logger;
  *
  * <p>一个客户端通过一条双向 Watch 流订阅多个配置集。Watch 回调、目标判定和快照安装统一
  * 由单线程事件循环串行处理；网络快照拉取在独立的有界线程池中并发执行，完成后再回到事件
- * 循环校验并切换快照。因此单个慢拉取不会阻塞其他配置集，同时同一配置集和连接代次内的
- * 状态变更仍保持顺序。</p>
+ * 循环校验并切换快照，本地缓存写入由独立执行器异步完成。因此单个慢拉取或慢磁盘不会阻塞
+ * 其他配置集，同时同一配置集和连接代次内的状态变更仍保持顺序。</p>
  */
 public final class KaerClient implements AutoCloseable {
     private static final Logger LOG = Logger.getLogger(KaerClient.class.getName());
@@ -33,7 +33,7 @@ public final class KaerClient implements AutoCloseable {
     /** 可重试拉取失败的基础退避时间，连续失败时指数增长并封顶。 */
     private static final long FETCH_RETRY_BASE_MILLIS = 500L;
     private static final long FETCH_RETRY_MAX_MILLIS = 10000L;
-    /** 串行处理目标判定、拉取结果校验和快照安装；网络拉取、业务通知与心跳分别使用独立线程资源。 */
+    /** 串行处理目标判定、拉取结果校验和快照安装；网络拉取、缓存落盘、业务通知与心跳分别使用独立线程资源。 */
     private final ScheduledExecutorService loop = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r,"kaer-watch"); t.setDaemon(true); return t;
     });
@@ -131,6 +131,8 @@ public final class KaerClient implements AutoCloseable {
     private final boolean tls;
     /** 缓存目录按 token 与 instance 的组合摘要隔离，目录下每个配置集有独立的快照文件。 */
     private final SnapshotCache cache;
+    /** 缓存写入与事件循环解耦；按配置集合并最新目标，旧快照不能覆盖新快照或更高的撤销墓碑。 */
+    private final SnapshotCacheWriter cacheWriter;
     /** 启动前登记的整集应用回调；首次加载或内容变化时，在替换 SDK 当前快照之前调用。 */
     private final Map<String, SnapshotApplier> bindings = new LinkedHashMap<>();
     /** 按配置集、键和登记顺序保存业务观察者。 */
@@ -200,6 +202,7 @@ public final class KaerClient implements AutoCloseable {
         if (!instance.matches("[a-zA-Z0-9_.-]{1,128}")) throw new IllegalArgumentException("invalid instance");
         this.token=token; this.instance=instance; this.tls=tls;
         this.cache = new SnapshotCache(cacheRoot.resolve(Rpc.digest((token+"/"+instance).getBytes(StandardCharsets.UTF_8))), token, instance);
+        this.cacheWriter = new SnapshotCacheWriter(cache);
     }
     /** 只需注解绑定或监听时，SDK 自行接收整集快照。 */
     public KaerClient subscribe(String dataSetId) {
@@ -475,14 +478,7 @@ public final class KaerClient implements AutoCloseable {
                     retryTombstone = "TOMBSTONE_FAILED".equals(errors.get(dataSetId));
                 }
                 // 此前墓碑落盘失败时，重复收到当前撤销目标需要重试持久化，不能只清掉错误标记。
-                boolean tombstoneSaved = true;
-                if (retryTombstone) {
-                    try {
-                        cache.revoke(dataSetId, t);
-                    } catch (IOException failure) {
-                        tombstoneSaved = false;
-                    }
-                }
+                if (retryTombstone) cacheWriter.revoke(dataSetId, t, this::cacheRevokeFinished);
                 synchronized (this) {
                     if (closed) return;
                     Progress p = progress.get(dataSetId);
@@ -492,11 +488,7 @@ public final class KaerClient implements AutoCloseable {
                         p.installed = true;
                         changed = true;
                     }
-                    if (retryTombstone) {
-                        if (tombstoneSaved) errors.remove(dataSetId);
-                        else errors.put(dataSetId, "TOMBSTONE_FAILED");
-                        changed = true;
-                    } else if ("STALE_TARGET".equals(errors.get(dataSetId))) {
+                    if (!retryTombstone && "STALE_TARGET".equals(errors.get(dataSetId))) {
                         errors.remove(dataSetId);
                         changed = true;
                     }
@@ -550,7 +542,7 @@ public final class KaerClient implements AutoCloseable {
         inFlightFetches.put(dataSetId, target);
         try {
             fetches.execute(() -> {
-                // 后台线程只做网络读取；快照校验、状态切换、缓存和上报全部回到事件线程执行。
+                // 后台线程只做网络读取；快照校验、状态切换和上报回到事件线程，缓存由独立执行器持久化。
                 FetchResult result = fetchSnapshot(fetchChannel, target);
                 dispatch(() -> completeFetch(generation, dataSetId, target, result));
             });
@@ -609,7 +601,7 @@ public final class KaerClient implements AutoCloseable {
             router.healthy(currentEndpoint);
             synchronized (this) { fetched.put(dataSetId, requested.getVersion()); }
             apply(snap, false);
-            try { cache.save(dataSetId, snap); } catch (IOException e) { LOG.warning("Cache write failed for " + dataSetId); }
+            cacheWriter.save(dataSetId, snap, null);
             synchronized (this) {
                 if (active.keySet().containsAll(requiredDataSetIds)) ready.complete(null);
             }
@@ -737,9 +729,10 @@ public final class KaerClient implements AutoCloseable {
     /**
      * 安装服务端下发的撤销墓碑。
      *
-     * <p>先持久化本地墓碑再清空内存，确保进程重启或断网后不会从旧缓存恢复已撤销配置。
-     * 此前已装入普通快照时，会把空快照交给整集回调并投递旧键删除通知；从未装入时只记录
-     * 撤销完成标记，不产生业务键变更事件。</p>
+     * <p>撤销先在内存安装空快照并把墓碑提交给异步缓存写入器，确保本地缓存写入不阻塞 Watch
+     * 事件循环；写入失败会通过健康状态显式暴露并允许再次收到同一撤销目标时重试。此前已装入
+     * 普通快照时，会把空快照交给整集回调并投递旧键删除通知；从未装入时只记录撤销完成标记，
+     * 不产生业务键变更事件。</p>
      */
     private void installRevocation(String dataSetId, Wire.Target target) {
         if (target == null || !target.getRevoked() || target.getGeneration() < 0
@@ -754,15 +747,6 @@ public final class KaerClient implements AutoCloseable {
         inFlightFetches.remove(dataSetId);
         pendingFetches.remove(dataSetId);
         fetchRetryAttempts.remove(dataSetId);
-
-        String cacheError = "";
-        try {
-            cache.revoke(dataSetId, target);
-        } catch (IOException failure) {
-            // 墓碑写入失败时仍清空内存，但保留错误使运行期健康状态显式变为不健康。
-            cacheError = "TOMBSTONE_FAILED";
-            LOG.warning("Tombstone write failed for " + dataSetId);
-        }
 
         Map<String, String> empty = Collections.emptyMap();
         Map<String, String> old;
@@ -795,11 +779,29 @@ public final class KaerClient implements AutoCloseable {
             fetched.remove(dataSetId);
             active.put(dataSetId, target);
             values.put(dataSetId, empty);
-            if (!cacheError.isEmpty()) errors.put(dataSetId, cacheError);
-            else if (!bindingError.isEmpty()) errors.put(dataSetId, bindingError);
+            if (!bindingError.isEmpty()) errors.put(dataSetId, bindingError);
             else errors.remove(dataSetId);
+            // 墓碑与普通快照共用单线程写入队列。先安装内存撤销目标再提交落盘，
+            // 保证快速失败的回调能够看到当前目标并记录健康错误。
+            cacheWriter.revoke(dataSetId, target, this::cacheRevokeFinished);
             notifications.submit(dataSetId, old, empty, !hadSnapshot, 0L);
             if (active.keySet().containsAll(requiredDataSetIds)) ready.complete(null);
+            report();
+        }
+    }
+
+    /** 撤销墓碑异步落盘完成；只有当前仍保持同一撤销目标时才更新健康状态，避免旧回调覆盖新状态。 */
+    private void cacheRevokeFinished(String dataSetId, Wire.Target target, IOException failure) {
+        synchronized (this) {
+            if (closed || !target.equals(active.get(dataSetId))) return;
+            if (failure == null) {
+                if (!"TOMBSTONE_FAILED".equals(errors.get(dataSetId))) return;
+                errors.remove(dataSetId);
+            } else {
+                errors.put(dataSetId, "TOMBSTONE_FAILED");
+                LOG.warning("Tombstone write failed for " + dataSetId + ": "
+                        + failure.getClass().getSimpleName());
+            }
             report();
         }
     }
@@ -916,12 +918,13 @@ public final class KaerClient implements AutoCloseable {
             previous = transport;
             transport = null;
         }
-        // 先停止事件循环和网络通道，尽快取消在途 gRPC 拉取；最后等待监听器回调退出，
-        // 避免业务回调阻塞期间继续产生新的状态变更。
+        // 先停止事件循环和网络通道，尽快取消在途 gRPC 拉取；随后在有限时间内刷写已接受的缓存任务，
+        // 最后等待监听器回调退出，避免业务回调阻塞期间继续产生新的状态变更。
         heartbeat.shutdownNow();
         loop.shutdownNow();
         if (previous != null) previous.shutdownNow();
         fetches.shutdownNow();
+        cacheWriter.close();
         notifications.close();
         objectBindings.close();
         router.close();
