@@ -17,6 +17,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongArray;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -30,8 +32,8 @@ import org.springframework.stereotype.Service;
  * </ol>
  *
  * <p>底层采用 Caffeine 有界本地缓存，利用其按 key 原子加载能力实现 single-flight：同一配置集并发未命中时
- * 只执行一次数据库查询，其余线程等待并复用结果。Caffeine 不直接缓存 null，因此使用 {@link Optional}
- * 包装“当前没有可分发目标”的结果，保证空计划同样可以在短时窗口内被复用，避免空结果反复穿透数据库。</p>
+ * 只执行一次数据库查询，其余线程等待并复用结果。缓存条目携带加载开始前捕获的失效版本，若数据库加载
+ * 期间发生单配置集、工作空间或全量失效，旧结果会被条件删除并重新加载，避免失效之后又把旧计划写回缓存。</p>
  *
  * <p>失效来源有三类：</p>
  * <ol>
@@ -44,10 +46,21 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class TargetPlanCache {
+    /** 单次读取遇到并发失效时的最大重新加载次数，避免持续变更下无界阻塞分发线程。 */
+    private static final int MAX_FENCED_RELOADS = 3;
+    /** 作用域和配置集失效版本使用固定数量分片，既隔离大部分无关配置集，又避免版本表随配置集数量无限增长。 */
+    private static final int VERSION_STRIPES = 256;
+
     /** 读取生效计划、稳定/候选摘要和站点代次。 */
     private final ReleaseMapper releases;
     /** 记录缓存命中、加载耗时、失效数量和当前条目数。 */
     private final KaerMetrics metrics;
+    /** 全量失效版本，用于阻止失效前开始的加载结果在失效后重新进入缓存。 */
+    private final AtomicLong invalidateAllVersion = new AtomicLong();
+    /** 按工作空间分片记录的失效版本，阻止整工作空间失效期间的在途加载回写旧结果。 */
+    private final AtomicLongArray scopeVersions = new AtomicLongArray(VERSION_STRIPES);
+    /** 按配置集键分片记录的失效版本，阻止单配置集失效期间的在途加载回写旧结果。 */
+    private final AtomicLongArray keyVersions = new AtomicLongArray(VERSION_STRIPES);
 
     /**
      * 计划缓存兜底有效期，默认五分钟。
@@ -62,9 +75,9 @@ public class TargetPlanCache {
      * 实际 Caffeine 缓存实例。
      *
      * <p>字段由 Spring 注入完成后才首次构建缓存，因此这里延迟创建；使用 volatile 保证多个分发线程
-     * 看到同一个已构建实例。缓存键为 scope + dataSetId，值为 Optional&lt;TargetPlan&gt;。</p>
+     * 看到同一个已构建实例。缓存键为 scope + dataSetId，值为携带失效版本的待分发目标计划。</p>
      */
-    private volatile Cache<PlanKey, Optional<TargetPlan>> cache;
+    private volatile Cache<PlanKey, VersionedPlan> cache;
 
     /** 注入计划读取组件和指标采集器。 */
     public TargetPlanCache(ReleaseMapper releases, KaerMetrics metrics) {
@@ -80,27 +93,48 @@ public class TargetPlanCache {
      * 目标（计划尚未产生或目标快照缺失），该结果通过 Optional.empty() 同样会被短时缓存。</p>
      */
     public TargetPlan get(String scope, String dataSetId) {
-        Cache<PlanKey, Optional<TargetPlan>> current = cache();
+        Cache<PlanKey, VersionedPlan> current = cache();
         PlanKey key = new PlanKey(scope, dataSetId);
-
-        // 快速路径：命中时只做一次内存读取并记录命中指标，不进入加载函数。
-        Optional<TargetPlan> cached = current.getIfPresent(key);
-        if (cached != null) {
-            metrics.planCacheHit();
-            return cached.orElse(null);
-        }
-
-        // 标记本次调用是否真正执行了加载函数。若其它线程已经完成同一 key 的加载，本线程只计入命中。
-        AtomicBoolean mapped = new AtomicBoolean();
+        int scopeStripe = stripeOf(scope.hashCode());
+        int keyStripe = stripeOf(key.hashCode());
         try {
-            Optional<TargetPlan> value = current.get(key, ignored -> {
-                mapped.set(true);
-                return loadAndRecord(scope, dataSetId);
-            });
-            if (!mapped.get()) {
-                metrics.planCacheHit();
+            for (int attempt = 0; ; attempt++) {
+                // 快速路径：命中且加载期间没有发生相关失效时直接复用，不进入加载函数。
+                VersionedPlan cached = current.getIfPresent(key);
+                if (cached != null) {
+                    if (cached.isCurrent(invalidateAllVersion, scopeVersions, keyVersions, scopeStripe, keyStripe)) {
+                        metrics.planCacheHit();
+                        return cached.plan.orElse(null);
+                    }
+                    // 条件删除只移除本次看到的旧条目，避免误删其它线程刚写入的新版本。
+                    current.asMap().remove(key, cached);
+                }
+
+                // 标记本次调用是否真正执行了加载函数。若其它线程已经完成同一 key 的加载，本线程只计入命中。
+                AtomicBoolean mapped = new AtomicBoolean();
+                VersionedPlan value = current.get(key, ignored -> {
+                    long all = invalidateAllVersion.get();
+                    long scopeVersion = scopeVersions.get(scopeStripe);
+                    long keyVersion = keyVersions.get(keyStripe);
+                    mapped.set(true);
+                    Optional<TargetPlan> plan = loadAndRecord(scope, dataSetId);
+                    return new VersionedPlan(plan, all, scopeVersion, keyVersion);
+                });
+
+                if (value.isCurrent(invalidateAllVersion, scopeVersions, keyVersions, scopeStripe, keyStripe)) {
+                    if (!mapped.get()) {
+                        metrics.planCacheHit();
+                    }
+                    return value.plan.orElse(null);
+                }
+
+                // 加载期间已经发生失效：移除旧结果，再尝试加载最新计划。
+                current.asMap().remove(key, value);
+                if (attempt >= MAX_FENCED_RELOADS) {
+                    // 持续变更下避免分发线程无界重载；旧结果已移出缓存，本次直接返回且不保留。
+                    return value.plan.orElse(null);
+                }
             }
-            return value.orElse(null);
         } finally {
             // 查询、加载和偶然淘汰都可能改变条目数，这里统一同步仪表，避免额外遍历整个缓存。
             metrics.setPlanCacheEntries(current.estimatedSize());
@@ -109,9 +143,11 @@ public class TargetPlanCache {
 
     /** 失效单个配置集计划，收到对应 target_change 后调用。 */
     public void invalidate(String scope, String dataSetId) {
-        Cache<PlanKey, Optional<TargetPlan>> current = cache;
+        PlanKey key = new PlanKey(scope, dataSetId);
+        keyVersions.incrementAndGet(stripeOf(key.hashCode()));
+        Cache<PlanKey, VersionedPlan> current = cache;
         if (current == null) return;
-        if (current.asMap().remove(new PlanKey(scope, dataSetId)) != null) {
+        if (current.asMap().remove(key) != null) {
             metrics.planCacheInvalidated(1);
             metrics.setPlanCacheEntries(current.estimatedSize());
         }
@@ -119,7 +155,8 @@ public class TargetPlanCache {
 
     /** 失效整个工作空间的计划，站点代次变化产生通配变更时调用。 */
     public void invalidateScope(String scope) {
-        Cache<PlanKey, Optional<TargetPlan>> current = cache;
+        scopeVersions.incrementAndGet(stripeOf(scope.hashCode()));
+        Cache<PlanKey, VersionedPlan> current = cache;
         if (current == null) return;
         int removed = 0;
         Iterator<PlanKey> iterator = current.asMap().keySet().iterator();
@@ -138,7 +175,8 @@ public class TargetPlanCache {
 
     /** 清空本节点全部计划，用于首次游标就绪和低频全量核对时强制对齐数据库。 */
     public void invalidateAll() {
-        Cache<PlanKey, Optional<TargetPlan>> current = cache;
+        invalidateAllVersion.incrementAndGet();
+        Cache<PlanKey, VersionedPlan> current = cache;
         if (current == null) {
             metrics.setPlanCacheEntries(0);
             return;
@@ -152,7 +190,7 @@ public class TargetPlanCache {
 
     /** 返回当前缓存的配置集计划数量，供指标采集和排障使用。 */
     public int size() {
-        Cache<PlanKey, Optional<TargetPlan>> current = cache;
+        Cache<PlanKey, VersionedPlan> current = cache;
         if (current == null) return 0;
         current.cleanUp();
         return (int) Math.min(Integer.MAX_VALUE, current.estimatedSize());
@@ -164,8 +202,8 @@ public class TargetPlanCache {
      * <p>使用双重检查加锁保证只创建一次；移除监听器同步刷新条目仪表，使过期或容量淘汰也能及时反映。
      * 监听器内部只读取原子计数，不访问数据库或业务锁，避免在缓存写路径上引入额外阻塞。</p>
      */
-    private Cache<PlanKey, Optional<TargetPlan>> cache() {
-        Cache<PlanKey, Optional<TargetPlan>> current = cache;
+    private Cache<PlanKey, VersionedPlan> cache() {
+        Cache<PlanKey, VersionedPlan> current = cache;
         if (current != null) return current;
         synchronized (this) {
             current = cache;
@@ -177,15 +215,20 @@ public class TargetPlanCache {
                     // 使用同步执行器，让移除监听器在写路径内直接刷新仪表，不额外创建公共池任务。
                     .executor(Runnable::run);
             if (ttl > 0) builder.expireAfterWrite(ttl, TimeUnit.MILLISECONDS);
-            Cache<PlanKey, Optional<TargetPlan>> built = builder
-                    .removalListener((PlanKey key, Optional<TargetPlan> value, RemovalCause cause) -> {
-                        Cache<PlanKey, Optional<TargetPlan>> active = cache;
+            Cache<PlanKey, VersionedPlan> built = builder
+                    .removalListener((PlanKey key, VersionedPlan value, RemovalCause cause) -> {
+                        Cache<PlanKey, VersionedPlan> active = cache;
                         if (active != null) metrics.setPlanCacheEntries(active.estimatedSize());
                     })
                     .build();
             cache = built;
             return built;
         }
+    }
+
+    /** 将任意哈希收敛到固定分片范围，负哈希与整数最小值都能安全落到有效下标。 */
+    private static int stripeOf(int hash) {
+        return Math.floorMod(hash, VERSION_STRIPES);
     }
 
     /** 执行一次真正的数据库加载，并在同一处记录未命中、加载耗时和失败次数。 */
@@ -241,6 +284,33 @@ public class TargetPlanCache {
         @Override
         public int hashCode() {
             return Objects.hash(scope, dataSetId);
+        }
+    }
+
+    /** 缓存计划及其加载开始前捕获的失效版本，用于识别加载期间已经发生失效的旧结果。 */
+    private static final class VersionedPlan {
+        /** Caffeine 不缓存 null，空计划也通过 Optional 缓存，避免无目标配置集反复穿透数据库。 */
+        final Optional<TargetPlan> plan;
+        /** 加载开始前的全量失效版本。 */
+        final long allVersion;
+        /** 加载开始前的工作空间分片失效版本。 */
+        final long scopeVersion;
+        /** 加载开始前的配置集分片失效版本。 */
+        final long keyVersion;
+
+        VersionedPlan(Optional<TargetPlan> plan, long allVersion, long scopeVersion, long keyVersion) {
+            this.plan = plan;
+            this.allVersion = allVersion;
+            this.scopeVersion = scopeVersion;
+            this.keyVersion = keyVersion;
+        }
+
+        /** 只有全局、工作空间和配置集三个维度都未发生变化时，加载结果才允许保留在缓存中。 */
+        boolean isCurrent(AtomicLong allVersions, AtomicLongArray scopeVersions, AtomicLongArray keyVersions,
+                          int scopeStripe, int keyStripe) {
+            return allVersion == allVersions.get()
+                    && scopeVersion == scopeVersions.get(scopeStripe)
+                    && keyVersion == keyVersions.get(keyStripe);
         }
     }
 }

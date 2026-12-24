@@ -63,6 +63,12 @@ public class TargetPlanCacheTest {
         return 0;
     }
 
+    /** 测试用的失效动作，用于对单配置集、工作空间和全量三类失效复用同一竞态场景。 */
+    @FunctionalInterface
+    private interface Invalidator {
+        void apply(TargetPlanCache cache);
+    }
+
     /** 构造一条本地配置计划，候选版本使用 gray_ip 名单。 */
     private static TargetPlanRow configRow() {
         TargetPlanRow row = new TargetPlanRow();
@@ -147,6 +153,79 @@ public class TargetPlanCacheTest {
             release.countDown();
             assertSame(first.get(5, TimeUnit.SECONDS), second.get(5, TimeUnit.SECONDS));
             assertEquals(1, calls.get());
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    /** 单配置集失效发生在旧加载期间时，旧结果不得回写缓存，读取应拿到失效后的新计划。 */
+    @Test public void invalidationDuringLoadDiscardsStalePlan() throws Exception {
+        assertInvalidationDuringLoadReturnsFreshPlan(cache -> cache.invalidate("a/orders/prod", "orders"));
+    }
+
+    /** 整工作空间失效发生在旧加载期间时，旧计划同样不得覆盖工作空间内配置集的新结果。 */
+    @Test public void scopeInvalidationDuringLoadDiscardsStalePlan() throws Exception {
+        assertInvalidationDuringLoadReturnsFreshPlan(cache -> cache.invalidateScope("a/orders/prod"));
+    }
+
+    /** 全量失效发生在旧加载期间时，旧计划不得在清空之后重新进入缓存。 */
+    @Test public void fullInvalidationDuringLoadDiscardsStalePlan() throws Exception {
+        assertInvalidationDuringLoadReturnsFreshPlan(TargetPlanCache::invalidateAll);
+    }
+
+    /** 模拟数据库旧查询尚未返回期间发生失效，验证旧结果被条件删除并重新加载最新计划。 */
+    private void assertInvalidationDuringLoadReturnsFreshPlan(Invalidator invalidator) throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        AtomicReference<TargetPlanRow> currentRow = new AtomicReference<>(configRow());
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ReleaseMapper blockingMapper = (ReleaseMapper) Proxy.newProxyInstance(
+                ReleaseMapper.class.getClassLoader(),
+                new Class<?>[]{ReleaseMapper.class},
+                (proxy, method, args) -> {
+                    if ("targetPlan".equals(method.getName())) {
+                        int call = calls.incrementAndGet();
+                        // 第一次查询在更新前读到旧行，模拟数据库查询结果返回时失效已经发生。
+                        TargetPlanRow snapshot = currentRow.get();
+                        if (call == 1) {
+                            entered.countDown();
+                            release.await(5, TimeUnit.SECONDS);
+                        }
+                        return snapshot;
+                    }
+                    if ("grayIps".equals(method.getName())) return Collections.emptyList();
+                    return defaultValue(method.getReturnType());
+                });
+        TargetPlanCache cache = new TargetPlanCache(blockingMapper, new KaerMetrics(new SimpleMeterRegistry()));
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<TargetPlan> first = pool.submit(() -> cache.get("a/orders/prod", "orders"));
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+
+            TargetPlanRow updated = configRow();
+            updated.revision = 5;
+            currentRow.set(updated);
+
+            CountDownLatch invalidationStarted = new CountDownLatch(1);
+            Future<?> invalidating = pool.submit(() -> {
+                invalidationStarted.countDown();
+                invalidator.apply(cache);
+            });
+            assertTrue(invalidationStarted.await(5, TimeUnit.SECONDS));
+            // 给失效线程时间先递增版本；旧加载尚未释放，之后返回的旧行不能再被缓存接受。
+            Thread.sleep(100L);
+            release.countDown();
+
+            TargetPlan plan = first.get(5, TimeUnit.SECONDS);
+            invalidating.get(5, TimeUnit.SECONDS);
+            assertNotNull(plan);
+            assertEquals(5L, plan.revision);
+            assertEquals(2, calls.get());
+
+            // 重新加载的新计划已进入缓存，后续读取不再回源数据库。
+            assertSame(plan, cache.get("a/orders/prod", "orders"));
+            assertEquals(2, calls.get());
         } finally {
             release.countDown();
             pool.shutdownNow();
