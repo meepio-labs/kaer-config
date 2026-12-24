@@ -1,0 +1,92 @@
+README.md
+  h_3407f4a8b1f0e2 98,426
+docs/架构设计.md
+  h_3407f4a8b1f0e2 76,82,233,440
+kaer-client/src/main/java/meepio/kaer/client/ConfigHealth.java
+  h_3407f4a8b1f0e2 5,8-13,20-21,26-28,32,42-46,49-53
+kaer-client/src/main/java/meepio/kaer/client/KaerClient.java
+  h_3407f4a8b1f0e2 66-69,77-80,87,94-99,115-121,329-330,467-509,532-533,587,589,708,714,737-806,810-813,836
+kaer-client/src/main/java/meepio/kaer/client/KaerConfig.java
+  h_3407f4a8b1f0e2 23,29,44,46-48,59-61,76
+kaer-client/src/main/java/meepio/kaer/client/SnapshotCache.java
+  h_3407f4a8b1f0e2 43-59,61-63,84-91,102-103,107-168
+kaer-client/src/test/java/meepio/kaer/client/KaerClientFetchTest.java
+  h_3407f4a8b1f0e2 15-16,207-389,403-408
+kaer-client/src/test/java/meepio/kaer/client/SnapshotCacheTest.java
+  h_3407f4a8b1f0e2 15,17,37-61,147-206
+kaer-console/src/App.vue
+  h_3407f4a8b1f0e2 130-134,235-245,311-314,316,320,327,383,385-386,388-390,442,463,476,538-546,569,575
+kaer-console/src/ApplicationInstances.vue
+  h_3407f4a8b1f0e2 3,56,58-59,61,66,71,73,163,165
+kaer-console/src/ReleaseHistory.vue
+  h_3407f4a8b1f0e2 37
+kaer-console/src/main/resources/static/assets/index-CYfN5dci.js
+  h_3407f4a8b1f0e2 1-3,5-12,15-17,20,22-23,25-38,40-44,47-48,51-52,54-55,57,62-72,76-77,80,84,88,90,92,94,98-99,102-103,105-106,108-110,114-115,117,122,124-125,127,129,131-136
+kaer-console/src/main/resources/static/assets/index-D6Fr7_Bq.css
+  h_3407f4a8b1f0e2 1
+kaer-console/src/main/resources/static/index.html
+  h_3407f4a8b1f0e2 2-3
+kaer-console/src/style.css
+  h_3407f4a8b1f0e2 83-88
+kaer-control/src/main/java/meepio/kaer/server/draft/DraftService.java
+  h_3407f4a8b1f0e2 51-52
+kaer-control/src/main/java/meepio/kaer/server/release/ReleaseService.java
+  h_3407f4a8b1f0e2 75-85,165-171,197,219,245,265-273,284-286
+kaer-distributor/src/main/java/meepio/kaer/server/distribution/Distribution.java
+  h_3407f4a8b1f0e2 347-356
+kaer-distributor/src/main/java/meepio/kaer/server/release/TargetPlanCache.java
+  h_3407f4a8b1f0e2 211-212
+kaer-protocol/src/main/java/meepio/kaer/protocol/Targets.java
+  h_3407f4a8b1f0e2 21-26,38-39,45-49
+kaer-protocol/src/main/java/meepio/kaer/protocol/Wire.java
+  h_3407f4a8b1f0e2 1742,1767,1947,2890,2928,2933,3115-3124,3294-3308,3338-3340,3368-3371,3397-3398,3423-3425,3566,3615-3617,3683-3685,3737-3741,4042-4085,4803,4962,4964-4970,4993
+kaer-protocol/src/main/proto/kaer.proto
+  h_3407f4a8b1f0e2 46-47
+kaer-protocol/src/test/java/meepio/kaer/protocol/TargetsTest.java
+  h_3407f4a8b1f0e2 19-30,60-83
+kaer-server-common/src/main/java/meepio/kaer/server/observability/KaerMetrics.java
+  h_3407f4a8b1f0e2 117-118,220,399-400
+kaer-server-common/src/main/java/meepio/kaer/server/release/SnapshotService.java
+  h_3407f4a8b1f0e2 62-63
+kaer-server-common/src/main/java/meepio/kaer/server/release/TargetPlan.java
+  h_3407f4a8b1f0e2 38-39,53,72-82,95
+kaer-server/src/test/java/meepio/kaer/server/release/TargetPlanCacheTest.java
+  h_3407f4a8b1f0e2 4,228-243
+kaer-server/src/test/java/meepio/kaer/server/release/TargetPlanTest.java
+  h_3407f4a8b1f0e2 70-86
+kaer-server/src/test/java/meepio/kaer/server/site/ConfigRevokeIntegrationTest.java
+  h_3407f4a8b1f0e2 1-375
+kaer-server/src/test/java/meepio/kaer/server/site/ReplicationRecoveryTest.java
+  h_3407f4a8b1f0e2 4-5,47-56,98,146-148,151-153
+kaer-server/src/test/java/meepio/kaer/server/storage/SchemaMigrationV5Test.java
+  h_3407f4a8b1f0e2 1-37
+kaer-storage/src/main/java/meepio/kaer/storage/model/ReleasePlan.java
+  h_3407f4a8b1f0e2 17-18
+kaer-storage/src/main/java/meepio/kaer/storage/model/TargetPlanRow.java
+  h_3407f4a8b1f0e2 26-27
+kaer-storage/src/main/java/meepio/kaer/storage/model/TargetRow.java
+  h_3407f4a8b1f0e2 12-13
+kaer-storage/src/main/resources/kaer-schema-mysql.sql
+  h_3407f4a8b1f0e2 5,99
+kaer-storage/src/main/resources/kaer-schema.sql
+  h_3407f4a8b1f0e2 5,136
+kaer-storage/src/main/resources/meepio/kaer/storage/mapper/ReleaseMapper.xml
+  h_3407f4a8b1f0e2 5-6,28-29,36,41,58-59,100-103,105-109,114,116-120,123,132,143,163
+kaer-storage/src/main/resources/migrations/V5__config_revoke_h2.sql
+  h_3407f4a8b1f0e2 1-3
+kaer-storage/src/main/resources/migrations/V5__config_revoke_mysql.sql
+  h_3407f4a8b1f0e2 1-27
+kaer-storage/src/main/resources/migrations/mysql-add-config-revoke.sql
+  h_3407f4a8b1f0e2 1-27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "fbc7e98d545f85857d52fc99ce868e5ca0570ba0",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
