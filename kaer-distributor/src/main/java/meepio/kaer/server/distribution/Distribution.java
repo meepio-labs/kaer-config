@@ -37,6 +37,7 @@ import org.slf4j.LoggerFactory;
  * <ol>
  *   <li>轮询线程只读取本节点订阅工作空间内的 target_change 增量，失效本地计划缓存并标记待刷新连接；</li>
  *   <li>目标计划按工作空间和配置集缓存，同一配置集下的所有连接共享一次数据库查询结果；</li>
+ *   <li>变更驱动的连接唤醒在进入分发线程池前增加随机抖动，打散同一配置集下大量连接同时发送目标造成的尖峰；</li>
  *   <li>有界分发线程池异步执行目标计算和下行通知，单个连接每轮只处理有限数量的配置集；</li>
  *   <li>下行写入使用独立发送锁，订阅状态使用连接对象锁，避免 gRPC 写入阻塞状态更新；</li>
  *   <li>实例报告异步合并持久化，gRPC 上行回调线程不等待数据库事务；</li>
@@ -82,10 +83,21 @@ public class Distribution implements ServerInterceptor {
         thread.setDaemon(true);
         return thread;
     });
-    /** 读取当前计划并直接查询数据库校验目标，供 GetSnapshot 使用。 */
+    /** 负责按已校验目标读取快照正文，不直接参与目标计算。 */
     private final SnapshotService snapshots;
-    /** 按工作空间和配置集缓存稳定版、灰度版和站点代次，供 Watch 下行计算目标。 */
+    /** 按工作空间和配置集缓存稳定版、灰度版和站点代次，供 Watch 下发与 GetSnapshot 目标校验共享。 */
     private final TargetPlanCache plans;
+    /**
+     * 变更通知抖动调度器。
+     *
+     * <p>使用独立单线程只承担“延迟提交到分发线程池”的轻量任务，不在轮询或分发线程内 sleep。
+     * 每个连接仍受 Watch.scheduled 约束，同一连接在抖动等待期间只会保留一个待执行提交，避免变更密集时排队膨胀。</p>
+     */
+    private final ScheduledExecutorService notifyJitterScheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "kaer-distribution-notify-jitter");
+        thread.setDaemon(true);
+        return thread;
+    });
     /** 保存订阅方最近报告的拉取、生效及错误状态。 */
     private final PresenceService instances;
     /** 把客户端 Bearer 凭证映射为其授权范围。 */
@@ -108,6 +120,13 @@ public class Distribution implements ServerInterceptor {
     private volatile boolean cursorReady;
     /** 增量扫描间隔毫秒。发布命令提交后，本机订阅最多在该时间窗内收到新目标。 */
     @Value("${kaer.distribution.poll-ms:1000}") long pollMillis = 1000;
+    /**
+     * 变更驱动通知的最大随机延迟毫秒，默认 200。
+     *
+     * <p>启用后每次从 [1, 配置值] 中随机取延迟，避免同一配置集在线的海量连接在收到变更后同一时刻写入目标；
+     * 配置为 0 或负数时关闭抖动，所有变更立即提交。初始订阅、背压重试和批次尾部重排不受该配置影响。</p>
+     */
+    @Value("${kaer.distribution.notify-jitter-ms:200}") long notifyJitterMillis = 200;
     /** 全量核对间隔毫秒，兜底下行流短暂不可写或索引异常造成的遗漏通知。 */
     @Value("${kaer.distribution.reconcile-ms:30000}") long reconcileMillis = 30000;
     /** 目标通知分发线程数，默认两个线程隔离不同连接的下行写入。 */
@@ -207,6 +226,7 @@ public class Distribution implements ServerInterceptor {
     public void stop() {
         if (!stopped.compareAndSet(false, true)) return;
         timer.shutdownNow();
+        notifyJitterScheduler.shutdownNow();
         ThreadPoolExecutor pool = dispatch;
         if (pool != null) pool.shutdownNow();
         Server currentServer = server;
@@ -253,10 +273,12 @@ public class Distribution implements ServerInterceptor {
     }
 
     /**
-     * 重新查询数据库校验实例当前目标，并读取对应全量快照。
+     * 校验实例当前目标并读取对应全量快照。
      *
-     * <p>Watch 下发使用计划缓存提升吞吐，但 GetSnapshot 是一次真正的内容读取，必须在读取前用数据库目标
-     * 做最终一致性校验，避免客户端按旧目标拿到不应可见的新版本内容。</p>
+     * <p>Watch 下发和 GetSnapshot 共享同一份目标计划缓存：Watch 先通过缓存计算目标并通知客户端，
+     * 客户端携带该目标请求正文时，这里再次用缓存计算当前目标并逐字段比对。这样既避免每次拉取正文都直查数据库，
+     * 也保证客户端只能读取当前缓存认可的版本，不会按过期或伪造目标拿到不应可见的内容。发布或灰度变化后，
+     * 缓存由 target_change 增量失效和全量核对兜底刷新，最多滞后一个轮询窗口。</p>
      */
     private void fetch(Wire.Target request, StreamObserver<Wire.Snapshot> out) {
         metrics.snapshotFetchStarted();
@@ -264,7 +286,8 @@ public class Distribution implements ServerInterceptor {
         boolean failureRecorded = false;
         try {
             String scope = SCOPE.get();
-            Wire.Target current = snapshots.target(scope, request.getDataSetId(), INSTANCE.get(), CLIENT_IP.get());
+            TargetPlan plan = plans.get(scope, request.getDataSetId());
+            Wire.Target current = plan == null ? null : plan.target(INSTANCE.get(), CLIENT_IP.get());
             if (current == null || !current.equals(request)) {
                 metrics.snapshotTargetMismatch();
                 metrics.snapshotFetchFailed(System.nanoTime() - started);
@@ -769,7 +792,8 @@ public class Distribution implements ServerInterceptor {
                 pendingChanged(beforePending);
                 wakeAgain.set(true);
             }
-            requestOrQueue();
+            // 变更标记来自轮询或核对线程，经过抖动后再进入分发线程池，避免海量连接同时唤醒。
+            requestOrQueue(true);
         }
 
         /** 标记当前全部订阅需要重新计算目标，用于全量核对和站点级变更。 */
@@ -781,7 +805,7 @@ public class Distribution implements ServerInterceptor {
                 pendingChanged(beforePending);
                 wakeAgain.set(true);
             }
-            requestOrQueue();
+            requestOrQueue(true);
         }
 
         /** 判断当前连接是否仍有待刷新配置集。 */
@@ -808,14 +832,62 @@ public class Distribution implements ServerInterceptor {
         }
 
         /**
+         * 计算一次变更驱动的通知延迟。
+         *
+         * <p>关闭抖动时返回 0；启用时返回 [1, notifyJitterMillis] 内的随机毫秒数，确保分布覆盖完整窗口，
+         * 同时避免随机到 0 后与“关闭抖动”语义混淆。这里只生成延迟值，不阻塞任何线程。</p>
+         */
+        private long notifyDelayMillis() {
+            long max = notifyJitterMillis;
+            if (max <= 0) return 0L;
+            return ThreadLocalRandom.current().nextLong(max) + 1L;
+        }
+
+        /**
          * 请求异步分发一次。
          *
          * <p>每条连接最多只有一个排队或执行中的任务；返回结果明确区分已提交、已在执行、
          * 线程池拒绝和服务已停止，调用方据此决定是否进入背压重试队列。</p>
+         *
+         * @param jittered 是否在提交分发线程池前增加随机抖动；仅变更驱动路径使用
          */
-        private DispatchResult requestDispatch() {
+        private DispatchResult requestDispatch(boolean jittered) {
             if (stopped.get()) return DispatchResult.STOPPED;
             if (!scheduled.compareAndSet(false, true)) return DispatchResult.ALREADY_SCHEDULED;
+            if (jittered) {
+                long delay = notifyDelayMillis();
+                if (delay > 0) {
+                    try {
+                        notifyJitterScheduler.schedule(this::submitJitteredDispatch, delay, TimeUnit.MILLISECONDS);
+                        metrics.notificationJittered(delay);
+                        return DispatchResult.SUBMITTED;
+                    } catch (RejectedExecutionException e) {
+                        if (stopped.get()) {
+                            // 停止流程中不会有延迟任务执行，此处必须释放 scheduled 槽位后返回停止状态。
+                            scheduled.set(false);
+                            return DispatchResult.STOPPED;
+                        }
+                        // 极端情况下延迟调度器不可用但分发池仍可用，降级为立即提交以保证配置仍能刷新。
+                        // 此时继续持有 scheduled=true，由 dispatchOnce 的 finally 统一释放，避免并发提交同一连接。
+                        return submitDispatch();
+                    }
+                }
+            }
+            return submitDispatch();
+        }
+
+        /** 延迟到期后把已占用 scheduled 槽位的连接提交到真实分发线程池。 */
+        private void submitJitteredDispatch() {
+            if (stopped.get()) {
+                scheduled.set(false);
+                return;
+            }
+            DispatchResult result = submitDispatch();
+            if (result == DispatchResult.REJECTED) enqueueRetry(this);
+        }
+
+        /** 真正向分发线程池提交一次分发任务；拒绝时释放 scheduled 供重试队列再次提交。 */
+        private DispatchResult submitDispatch() {
             ThreadPoolExecutor pool = dispatch;
             if (pool == null) {
                 scheduled.set(false);
@@ -833,7 +905,12 @@ public class Distribution implements ServerInterceptor {
 
         /** 提交异步分发；线程池已满时进入外层重试队列，由轮询线程限量重试形成背压。 */
         private void requestOrQueue() {
-            DispatchResult result = requestDispatch();
+            requestOrQueue(false);
+        }
+
+        /** 按是否启用通知抖动提交异步分发；被线程池拒绝时进入外层重试队列。 */
+        private void requestOrQueue(boolean jittered) {
+            DispatchResult result = requestDispatch(jittered);
             if (result == DispatchResult.REJECTED) {
                 enqueueRetry(this);
             }
@@ -895,17 +972,20 @@ public class Distribution implements ServerInterceptor {
                     scheduled.set(false);
                     boolean reschedule = false;
                     boolean queueRetry = false;
+                    boolean changedDuringDispatch = false;
                     synchronized (this) {
                         if (!closed && !stopped.get()) {
                             queueRetry = deferToPoll;
-                            reschedule = !deferToPoll && (!pending.isEmpty() || wakeAgain.get());
+                            changedDuringDispatch = wakeAgain.get();
+                            reschedule = !deferToPoll && (!pending.isEmpty() || changedDuringDispatch);
                         }
                     }
                     if (queueRetry) {
                         // 下行流暂不可写或计划查询异常时统一进入重试队列，避免在分发线程内自旋重试。
                         enqueueRetry(this);
                     } else if (reschedule) {
-                        requestOrQueue();
+                        // 执行期间又收到变更时需要再次抖动；仅因批量上限留下尾项时立即续跑下一批。
+                        requestOrQueue(changedDuringDispatch);
                     }
                 }
             }
