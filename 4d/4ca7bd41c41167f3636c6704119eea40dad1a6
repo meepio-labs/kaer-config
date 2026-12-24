@@ -1,0 +1,46 @@
+README.md
+  h_3407f4a8b1f0e2 52-74,113-114
+config/observability/alerts.yml
+  h_3407f4a8b1f0e2 99-116
+config/observability/grafana-dashboard.json
+  h_3407f4a8b1f0e2 1240-1313
+docs/架构设计.md
+  h_3407f4a8b1f0e2 64,86,88,432-433
+kaer-control/src/main/java/meepio/kaer/server/release/ReleaseService.java
+  h_3407f4a8b1f0e2 5,60-61,63-65,73,294-298
+kaer-control/src/main/java/meepio/kaer/server/site/Replication.java
+  h_3407f4a8b1f0e2 4,41-42,57,62,119
+kaer-control/src/main/java/meepio/kaer/server/site/SiteControl.java
+  h_3407f4a8b1f0e2 4,28,32,35,161
+kaer-distributor/src/main/java/meepio/kaer/server/distribution/Distribution.java
+  h_3407f4a8b1f0e2 4-5,27,165-166,169-170,251-252,260,319-320,350,794-821
+kaer-distributor/src/main/java/meepio/kaer/server/distribution/DistributionEventApi.java
+  h_3407f4a8b1f0e2 1-59
+kaer-distributor/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 42-54
+kaer-server-common/src/main/java/meepio/kaer/server/event/DistributionChangeBus.java
+  h_3407f4a8b1f0e2 1-45
+kaer-server-common/src/main/java/meepio/kaer/server/event/DistributionChangeEvent.java
+  h_3407f4a8b1f0e2 1-32
+kaer-server-common/src/main/java/meepio/kaer/server/event/DistributionEventSync.java
+  h_3407f4a8b1f0e2 1-324
+kaer-server-common/src/main/java/meepio/kaer/server/event/DistributionPeerDirectory.java
+  h_3407f4a8b1f0e2 1-15
+kaer-server-common/src/main/java/meepio/kaer/server/observability/KaerMetrics.java
+  h_3407f4a8b1f0e2 163-174,283-288,515-526
+kaer-server/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 39-51
+kaer-server/src/test/java/meepio/kaer/server/distribution/DistributionEventSyncTest.java
+  h_3407f4a8b1f0e2 1-325
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4d4ca7bd41c41167f3636c6704119eea40dad1a6",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
