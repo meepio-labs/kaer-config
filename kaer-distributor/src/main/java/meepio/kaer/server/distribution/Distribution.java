@@ -1,6 +1,8 @@
 package meepio.kaer.server.distribution;
 
 import meepio.kaer.server.auth.Access;
+import meepio.kaer.server.event.DistributionChangeBus;
+import meepio.kaer.server.event.DistributionChangeEvent;
 import meepio.kaer.server.instance.PresenceService;
 import meepio.kaer.server.instance.ReportRetention;
 import meepio.kaer.server.observability.KaerMetrics;
@@ -22,6 +24,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import javax.annotation.PostConstruct;
 import javax.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Value;
@@ -159,8 +162,12 @@ public class Distribution implements ServerInterceptor {
     private final ReportRetention retention;
     /** 记录连接、订阅、目标下发、轮询、快照拉取和实例上报指标。 */
     private final KaerMetrics metrics;
+    /** 进程内分发变更事件总线，用于在数据库事务提交后提前唤醒本机订阅。 */
+    private final DistributionChangeBus changeBus;
     /** 凭证吊销监听器，启动时注册到 Access，停机时注销，避免热加载线程持有已关闭组件的引用。 */
     private final Access.RevocationListener revocationListener = this::revokeWatches;
+    /** 变更事件监听器，启动时注册到总线，停机时注销。 */
+    private final Consumer<DistributionChangeEvent> changeListener = this::onChangeEvent;
     /** 异步执行目标计算与 gRPC 下行通知的有界线程池，启动阶段创建，关闭阶段销毁。 */
     private volatile ThreadPoolExecutor dispatch;
     /** 异步持久化实例报告的有界线程池，把数据库事务从 gRPC 上行回调线程隔离。 */
@@ -241,7 +248,8 @@ public class Distribution implements ServerInterceptor {
 
     /** 组装分发所需的计划缓存、目标查询、报告存储、身份校验、变更游标和指标组件。 */
     public Distribution(SnapshotService snapshots, TargetPlanCache plans, PresenceService instances,
-                        Access access, ReleaseMapper releases, ReportRetention retention, KaerMetrics metrics) {
+                        Access access, ReleaseMapper releases, ReportRetention retention, KaerMetrics metrics,
+                        DistributionChangeBus changeBus) {
         this.snapshots = snapshots;
         this.plans = plans;
         this.instances = instances;
@@ -249,6 +257,7 @@ public class Distribution implements ServerInterceptor {
         this.releases = releases;
         this.retention = retention;
         this.metrics = metrics;
+        this.changeBus = changeBus;
     }
 
     /** 注册 Watch、GetSnapshot 及拦截器，启动 Netty，并周期检查活跃流的目标。 */
@@ -307,6 +316,8 @@ public class Distribution implements ServerInterceptor {
         server = builder.addService(ServerInterceptors.intercept(service, this)).build().start();
         // 服务启动后注册吊销监听，确保收到快照切换通知时可以安全关闭已经建立的在线流。
         access.addRevocationListener(revocationListener);
+        // 事务提交后的本地或跨节点变更事件只做内存失效与唤醒，数据库增量轮询仍是正确性兜底。
+        changeBus.subscribe(changeListener);
         lastReconcileAt = System.currentTimeMillis();
         // 允许测试缩短轮询间隔，但限制最小 10 毫秒，避免配置错误形成忙循环。
         long poll = Math.max(10L, pollMillis);
@@ -336,6 +347,7 @@ public class Distribution implements ServerInterceptor {
         if (!stopped.compareAndSet(false, true)) return;
         // 先注销吊销监听，再逐步关闭调度器和在线流，避免停机期间再次收到凭证变更回调。
         access.removeRevocationListener(revocationListener);
+        changeBus.unsubscribe(changeListener);
         timer.shutdownNow();
         notifyJitterScheduler.shutdownNow();
         reportRetryScheduler.shutdownNow();
@@ -777,6 +789,34 @@ public class Distribution implements ServerInterceptor {
         Set<Watch> targets = subscribers.get(subscriptionKey(scope, dataSetId));
         if (targets == null || targets.isEmpty()) return;
         for (Watch watch : targets) watch.markPending(dataSetId);
+    }
+
+    /**
+     * 处理本机或跨节点发布的分发变更事件。
+     *
+     * <p>事件只做计划缓存失效和连接唤醒，不访问数据库、不写 gRPC，也不依赖 {@code revision} 去重；
+     * 重复、乱序或丢失都不会破坏正确性。事件先失效缓存再标记待刷新，保证被唤醒的连接读到最新计划。</p>
+     */
+    void onChangeEvent(DistributionChangeEvent event) {
+        if (event == null || stopped.get()) return;
+        String scope = event.scope;
+        String dataSetId = event.dataSetId;
+        if (scope == null || scope.isEmpty() || dataSetId == null || dataSetId.isEmpty()) return;
+        if (!activeScopes.containsKey(scope)) return;
+        try {
+            if ("*".equals(dataSetId)) {
+                plans.invalidateScope(scope);
+                markScopePending(scope);
+                metrics.eventSyncApplied();
+                return;
+            }
+            if (!subscribers.containsKey(subscriptionKey(scope, dataSetId))) return;
+            plans.invalidate(scope, dataSetId);
+            markDataSetPending(scope, dataSetId);
+            metrics.eventSyncApplied();
+        } catch (RuntimeException e) {
+            LOG.warn("distribution change event apply failed scope={} set={}", scope, dataSetId, e);
+        }
     }
 
     /** 把工作空间级变更标记到该 scope 下的全部在线流上。 */

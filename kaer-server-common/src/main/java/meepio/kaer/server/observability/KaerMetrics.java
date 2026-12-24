@@ -160,6 +160,18 @@ public class KaerMetrics {
     private final Counter heartbeatFlushFailures;
     /** 稳态心跳批量刷新因队列满或停机被拒绝的次数。 */
     private final Counter heartbeatFlushRejected;
+    /** 事务提交后发布到本机总线和其它分发节点的分发事件总数。 */
+    private final Counter eventSyncPublished;
+    /** 分发事件因投递队列满或节点停机被丢弃的次数。 */
+    private final Counter eventSyncDropped;
+    /** 分发事件成功投递到对端分发节点的次数。 */
+    private final Counter eventSyncDelivered;
+    /** 分发事件投递到对端分发节点失败的次数。 */
+    private final Counter eventSyncFailed;
+    /** 本节点接收到的跨节点分发事件数。 */
+    private final Counter eventSyncReceived;
+    /** 本节点收到并成功唤醒本地订阅的分发事件数。 */
+    private final Counter eventSyncApplied;
     /** 同一 IP 在续期节流窗口内已刷新，本次心跳跳过 subscription_ip 写入的次数。 */
     private final Counter presenceTouchesSkipped;
     /** 过期实例离线扫描执行的非空批次数。 */
@@ -268,6 +280,12 @@ public class KaerMetrics {
         heartbeatFlushed = counter(registry, "kaer.distribution.heartbeats.flushed", "稳态心跳批量刷新事务成功提交的报告数");
         heartbeatFlushFailures = counter(registry, "kaer.distribution.heartbeats.flush.failures", "稳态心跳批量刷新失败次数");
         heartbeatFlushRejected = counter(registry, "kaer.distribution.heartbeats.flush.rejected", "稳态心跳批量刷新因队列满或停机被拒绝的次数");
+        eventSyncPublished = counter(registry, "kaer.distribution.event.sync.published", "事务提交后发布的跨节点分发事件总数");
+        eventSyncDropped = counter(registry, "kaer.distribution.event.sync.dropped", "跨节点分发事件因投递队列满或停机被丢弃的次数");
+        eventSyncDelivered = counter(registry, "kaer.distribution.event.sync.delivered", "跨节点分发事件成功投递到对端节点的次数");
+        eventSyncFailed = counter(registry, "kaer.distribution.event.sync.failed", "跨节点分发事件投递到对端节点失败次数");
+        eventSyncReceived = counter(registry, "kaer.distribution.event.sync.received", "本节点接收到的跨节点分发事件数");
+        eventSyncApplied = counter(registry, "kaer.distribution.event.sync.applied", "本节点收到并成功唤醒本地订阅的分发事件数");
         presenceTouchesSkipped = counter(registry, "kaer.instance.presence.touches.skipped", "续期节流窗口内跳过 subscription_ip 写入的心跳次数");
         instanceScanBatches = counter(registry, "kaer.instance.presence.scan.batches", "过期实例离线扫描执行的非空批次数");
         instanceScanOffline = counter(registry, "kaer.instance.presence.scan.offline", "过期实例离线扫描成功置为离线的地址数");
@@ -494,6 +512,18 @@ public class KaerMetrics {
     public void heartbeatFlushFailed() { heartbeatFlushFailures.increment(); }
     /** 稳态心跳批量刷新任务被拒绝调度。 */
     public void heartbeatFlushRejected() { heartbeatFlushRejected.increment(); }
+    /** 事务提交后发布一条跨节点分发事件。 */
+    public void eventSyncPublished() { eventSyncPublished.increment(); }
+    /** 跨节点分发事件投递任务被拒绝，后续由数据库轮询兜底。 */
+    public void eventSyncDropped() { eventSyncDropped.increment(); }
+    /** 跨节点分发事件成功投递到一个对端节点。 */
+    public void eventSyncDelivered() { eventSyncDelivered.increment(); }
+    /** 跨节点分发事件投递到一个对端节点失败。 */
+    public void eventSyncFailed() { eventSyncFailed.increment(); }
+    /** 本节点收到一条跨节点分发事件。 */
+    public void eventSyncReceived() { eventSyncReceived.increment(); }
+    /** 本节点收到并成功唤醒本地订阅。 */
+    public void eventSyncApplied() { eventSyncApplied.increment(); }
     /** 共享 IP 的在线地址仍在续期窗口内，本次心跳未重复写 subscription_ip。 */
     public void presenceTouchSkipped() { presenceTouchesSkipped.increment(); }
     /** 过期实例离线扫描完成一个非空批次。 */

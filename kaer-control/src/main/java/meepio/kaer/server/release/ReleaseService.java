@@ -2,6 +2,7 @@ package meepio.kaer.server.release;
 
 import meepio.kaer.server.draft.ConfigField;
 import meepio.kaer.server.draft.FieldEdits;
+import meepio.kaer.server.event.DistributionEventSync;
 import meepio.kaer.server.instance.ReportRetention;
 import meepio.kaer.server.release.ReleaseCommand;
 import meepio.kaer.server.site.SiteControl;
@@ -56,8 +57,12 @@ public class ReleaseService {
     private final FieldEdits edits;
     private final InstanceMapper instances;
     private final ReportRetention retention;
+    /** 事务提交后广播跨节点分发事件，提前唤醒其它分发节点上的订阅。 */
+    private final DistributionEventSync events;
     /** 使用事务内共享的数据访问组件和命令编解码器。 */
-    public ReleaseService(ReleaseMapper releases, SnapshotService snapshots, ObjectMapper json, InstanceMapper instances, ReportRetention retention, FieldEdits edits, SiteControl sites) {
+    public ReleaseService(ReleaseMapper releases, SnapshotService snapshots, ObjectMapper json,
+                          InstanceMapper instances, ReportRetention retention, FieldEdits edits,
+                          SiteControl sites, DistributionEventSync events) {
         this.sites=sites;
         this.edits = edits;
         this.instances = instances;
@@ -65,6 +70,7 @@ public class ReleaseService {
         this.releases = releases;
         this.snapshots = snapshots;
         this.json = json;
+        this.events = events;
     }
 
     /** 把过期计划、重复使用请求号等状态冲突映射为 HTTP 409。 */
@@ -285,7 +291,11 @@ public class ReleaseService {
         long publicationVersion = "revoke".equals(cmd.action) ? 0 : plan.latest;
         releases.recordPublication(scope, dataSetId, cmd.requestId, fingerprint, plan.revision, publicationVersion, cmd.action, cmd.reason, auditOperator(operator));
         // 与计划更新在同一事务追加分发游标，各服务端节点据此增量通知在线订阅。
-        if (changesTarget) releases.appendChange(scope, dataSetId, plan.revision);
+        if (changesTarget) {
+            releases.appendChange(scope, dataSetId, plan.revision);
+            // 提交后提前唤醒本机与其它分发节点；事件丢失或重复由数据库轮询兜底。
+            events.publishAfterCommit(scope, dataSetId, plan.revision);
+        }
         // 副本读取此命令重新执行状态机；事件与主机房计划更新共享事务。
         // 全覆盖已晋升为全量发布。副本直接重放全量命令，不依赖当地在线实例。
         // 原请求保持不变，使主节点的幂等指纹仍然覆盖管理员提交的 IP 列表。

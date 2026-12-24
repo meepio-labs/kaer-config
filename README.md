@@ -49,6 +49,29 @@ kaer.peers=local/demo/dev=复制令牌至少16位
 
 拆分部署时两个进程必须连接同一个 MySQL 库，并配置相同的 `kaer.admins`、`kaer.clients` 与复制凭证；推荐统一指向同一份 `kaer.auth.file` 便于轮换。两个进程各自暴露 `GET /internal/metrics`，控制面默认在 `8080`，分发面默认在 `8081`，采集器需要分别抓取。两个进程同时提供 `/internal/health/live` 与 `/internal/health/ready` 健康检查，仓库 `config/observability` 目录提供 Prometheus 抓取配置、告警规则和 Grafana 大盘示例。`kaer-console` 仍只反向代理控制面的 `8080`，客户端仍直连分发面的 `9080`（或后续注册中心发现返回的地址）。
 
+### 跨节点事件同步（可选）
+
+拆分部署时控制面提交发布事务后只写入权威库，分发面默认依赖增量轮询感知变化。为缩短跨节点通知延迟，可以开启内部 HTTP 事件同步，让控制面在事务提交后主动唤醒其它分发节点：
+
+```properties
+# 控制面：事务提交后把事件推给所有分发节点
+kaer.distribution.event-sync.enabled=true
+kaer.distribution.event-sync.token=change-me
+kaer.distribution.event-sync.peers=http://dist-a:8081,http://dist-b:8081
+
+# 分发面：接收事件并唤醒本机订阅
+kaer.distribution.event-sync.enabled=true
+kaer.distribution.event-sync.token=change-me
+```
+
+- 默认关闭。关闭时不创建投递线程池，接收端点 `POST /internal/distribution/events` 返回 404，行为与未引入该特性一致。
+- 事件在数据库事务提交后发布，接收方只做计划缓存失效和订阅唤醒，不访问数据库、不直接写 gRPC，也不依赖 `revision` 去重。
+- 接收端要求请求头 `X-Kaer-Event-Token` 匹配共享令牌，错误或缺失返回 401；分发面 HTTP 端口应只在内网暴露或置于 mTLS 之后。
+- 对端地址可静态配置，也可注册 `DistributionPeerDirectory` 扩展动态发现（例如后续接入自研注册中心）；动态目录异常时回退静态 peers。
+- 对端失败、队列满或事件丢失不影响正确性，分发面仍由 `target_change` 增量轮询和滚动全量核对追平；事件只是提前唤醒的优化。
+- 一体化 `kaer-server` 启用事件同步时无需配置 peers，进程内事件总线会立即唤醒本机订阅。
+- 相关配置：`kaer.distribution.event-sync.node-id`（默认主机名）、`connect-timeout-ms`（500）、`request-timeout-ms`（1000）、`threads`（2）、`queue-capacity`（1024）。
+
 本机 H2 文件模式只建议用于一体化 `kaer-server`，不要让控制面和分发面两个进程同时打开同一个 H2 文件。两个独立进程各自启动示例如下：
 
 ```sh
@@ -87,8 +110,8 @@ java -jar kaer-distributor/target/kaer-distributor-0.1.0-exec.jar --spring.profi
 仓库 `config/observability` 提供可直接改造的采集模板：
 
 - `prometheus.yml`：分别抓取控制面与分发面，并加载告警规则。
-- `alerts.yml`：节点不可达、分发轮询过期或失败、队列积压、目标通知失败、凭证吊销突增、凭证热加载失败、实例上报持久化失败、跨机房复制落后与连续失败、JVM 堆与 HikariCP 连接池告警示例。
-- `grafana-dashboard.json`：覆盖连接与订阅、分发队列、轮询与快照耗时、压缩、缓存、实例上报、复制、连接池与 JVM 的 Grafana 大盘。
+- `alerts.yml`：节点不可达、分发轮询过期或失败、队列积压、目标通知失败、跨节点事件同步失败或丢弃、凭证吊销突增、凭证热加载失败、实例上报持久化失败、跨机房复制落后与连续失败、JVM 堆与 HikariCP 连接池告警示例。
+- `grafana-dashboard.json`：覆盖连接与订阅、分发队列、轮询与快照耗时、压缩、缓存、跨节点事件同步、实例上报、复制、连接池与 JVM 的 Grafana 大盘。
 - `README.md`：令牌文件、抓取地址与容器探针配置说明。
 
 `server.address` 默认是 `127.0.0.1`。若 Prometheus 从其它主机抓取，需要把节点 HTTP 地址配置为可访问的网卡地址，或在同机部署 sidecar，并同时评估管理端口的访问控制。
