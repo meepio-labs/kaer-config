@@ -1,0 +1,68 @@
+README.md
+  h_3407f4a8b1f0e2 113-114,121,466-475
+config/observability/README.md
+  h_3407f4a8b1f0e2 28-33,40-41,64
+config/observability/alerts.yml
+  h_3407f4a8b1f0e2 191-237
+config/observability/grafana-dashboard.json
+  h_3407f4a8b1f0e2 1314-1402
+docs/架构设计.md
+  h_3407f4a8b1f0e2 154,432,446,448,458
+kaer-control/src/main/java/meepio/kaer/server/api/WatchSessionsApi.java
+  h_3407f4a8b1f0e2 1-85
+kaer-control/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 21-28
+kaer-distributor/src/main/java/meepio/kaer/server/distribution/Distribution.java
+  h_3407f4a8b1f0e2 6,9,22,166-169,259-260,269-270,368-370,492,502-515,625-626,630,632,635,653,676,982,985,991,1006-1007,1013-1056,1159-1162,1205-1206,1209-1210,1215,1226,1236,1398,1436-1445,1767,1816,1822
+kaer-distributor/src/main/java/meepio/kaer/server/instance/WatchSessionMaintenance.java
+  h_3407f4a8b1f0e2 1-64
+kaer-distributor/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 88-95
+kaer-server-common/src/main/java/meepio/kaer/server/instance/NodeIdentity.java
+  h_3407f4a8b1f0e2 1-53
+kaer-server-common/src/main/java/meepio/kaer/server/instance/WatchSessionService.java
+  h_3407f4a8b1f0e2 1-63
+kaer-server-common/src/main/java/meepio/kaer/server/instance/WatchSessionSettings.java
+  h_3407f4a8b1f0e2 1-43
+kaer-server-common/src/main/java/meepio/kaer/server/observability/KaerMetrics.java
+  h_3407f4a8b1f0e2 199-216,319-327,578-595
+kaer-server/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 86-93
+kaer-server/src/test/java/meepio/kaer/server/distribution/DistributionWatchSessionIntegrationTest.java
+  h_3407f4a8b1f0e2 1-251
+kaer-server/src/test/java/meepio/kaer/server/instance/NodeIdentityTest.java
+  h_3407f4a8b1f0e2 1-48
+kaer-server/src/test/java/meepio/kaer/server/instance/WatchSessionMaintenanceTest.java
+  h_3407f4a8b1f0e2 1-115
+kaer-server/src/test/java/meepio/kaer/server/instance/WatchSessionServiceIntegrationTest.java
+  h_3407f4a8b1f0e2 1-254
+kaer-server/src/test/java/meepio/kaer/server/storage/SchemaMigrationV5Test.java
+  h_3407f4a8b1f0e2 10,12,23,29-30,46-54
+kaer-storage/src/main/java/meepio/kaer/storage/mapper/WatchSessionMapper.java
+  h_3407f4a8b1f0e2 1-49
+kaer-storage/src/main/java/meepio/kaer/storage/model/WatchSessionTouch.java
+  h_3407f4a8b1f0e2 1-14
+kaer-storage/src/main/resources/kaer-schema-mysql.sql
+  h_3407f4a8b1f0e2 44-53
+kaer-storage/src/main/resources/kaer-schema.sql
+  h_3407f4a8b1f0e2 67-77
+kaer-storage/src/main/resources/meepio/kaer/storage/mapper/WatchSessionMapper.xml
+  h_3407f4a8b1f0e2 1-100
+kaer-storage/src/main/resources/migrations/V7__watch_session_h2.sql
+  h_3407f4a8b1f0e2 1-10
+kaer-storage/src/main/resources/migrations/V7__watch_session_mysql.sql
+  h_3407f4a8b1f0e2 1-10
+kaer-storage/src/main/resources/migrations/mysql-add-watch-session.sql
+  h_3407f4a8b1f0e2 1-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "fb8dc3d65b20f619b4381f1c04ebfc01f6932f55",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
