@@ -31,49 +31,179 @@ public class PresenceService {
     @Transactional
     public void report(String scope,String ip,Wire.ClientReport report) {
         metrics.reportReceived();
-        boolean known=ip!=null && !ip.isEmpty();
         // 按配置集固定加锁顺序，避免两个多订阅报告以相反顺序写入相同的 IP 行。
         java.util.List<Wire.Subscription> subscriptions = new java.util.ArrayList<>(report.getSubscriptionsList());
         subscriptions.sort(java.util.Comparator.comparing(Wire.Subscription::getDataSetId));
         meepio.kaer.storage.model.SiteRole site=roles.get(scope);
         long generation=site==null ? 0 : site.generation;
+        java.util.List<Touch> touches = new java.util.ArrayList<>();
         for (Wire.Subscription sub:subscriptions) {
-            // 旧代次的版本号可能已被新主重新分配，等待 SDK 提交新代次 ACK。
-            if (sub.getGeneration()!=generation) {
-                metrics.reportStaleGeneration();
-                continue;
-            }
-            InstanceReportRow row = new InstanceReportRow();
-            row.scope = scope;
-            row.dataSetId = sub.getDataSetId();
-            row.instance = report.getInstance();
-            row.boot = report.getBoot();
-            row.clientIp = ip;
-            row.sequence = report.getSequence();
-            row.revision = sub.getRevision();
-            row.fetched = sub.getFetched();
-            row.applied = sub.getApplied();
-            row.error = sub.getError();
-            row.notified = sub.getNotifiedVersion();
-            row.notifyFailedVersion = sub.getNotifyFailedVersion();
-            row.notifyError = sub.getNotifyError();
-            row.loadState = sub.getLoadState();
-            row.notificationPending = sub.hasNotificationPending() ? sub.getNotificationPending() : null;
-            // 稳态心跳的状态字段通常完全未变化：单条条件 UPDATE 即可刷新 seen 与 seq，避免行锁查询和整行 upsert。
-            // 只有状态变化、会话首次建立或序号过期时，才回退到原有完整流程完成 upsert 或重复判定。
-            if (sessions.heartbeat(row) > 0) {
-                metrics.reportHeartbeat();
+            Touch touch = accept(scope, ip, report, sub, generation);
+            if (touch != null) touches.add(touch);
+        }
+        touchAll(touches);
+    }
+
+    /**
+     * 在一个短事务内批量刷新节点聚合的稳态心跳。
+     *
+     * <p>同一批报告按 scope、配置集、实例、启动号和 IP 全局排序后再写入，与单份报告事务保持一致的加锁顺序，
+     * 避免批量刷库与即时状态上报互相死锁。站点代次按 scope 在批内复用一次查询。</p>
+     */
+    @Transactional
+    public void reportBatch(java.util.List<IncomingReport> reports) {
+        if (reports == null || reports.isEmpty()) return;
+        java.util.Map<String, meepio.kaer.storage.model.SiteRole> sites = new java.util.HashMap<>();
+        java.util.List<BatchItem> items = new java.util.ArrayList<>();
+        for (IncomingReport incoming : reports) {
+            if (incoming == null || incoming.report == null) continue;
+            metrics.reportReceived();
+            meepio.kaer.storage.model.SiteRole site;
+            if (sites.containsKey(incoming.scope)) {
+                site = sites.get(incoming.scope);
             } else {
-                Long last=sessions.lastSequence(scope,sub.getDataSetId(),report.getInstance(),report.getBoot());
-                if (last!=null && last>=report.getSequence()) {
-                    metrics.reportDuplicate();
-                    continue;
-                }
-                sessions.report(row);
-                metrics.reportStateChanged();
+                site = roles.get(incoming.scope);
+                sites.put(incoming.scope, site);
             }
-            metrics.reportAccepted();
-            if (known) touchSubscription(scope, sub.getDataSetId(), ip, sub.getApplied());
+            long generation = site == null ? 0 : site.generation;
+            for (Wire.Subscription sub : incoming.report.getSubscriptionsList()) {
+                items.add(new BatchItem(incoming.scope, incoming.clientIp, incoming.report, sub, generation));
+            }
+        }
+        items.sort(PresenceService::compareBatchItems);
+        java.util.List<Touch> touches = new java.util.ArrayList<>();
+        for (BatchItem item : items) {
+            Touch touch = accept(item.scope, item.clientIp, item.report, item.subscription, item.generation);
+            if (touch != null) touches.add(touch);
+        }
+        touchAll(touches);
+    }
+
+    /**
+     * 处理单个订阅状态，供即时上报和批量刷库共用。
+     *
+     * <p>本方法只更新 instance_report 行并把地址续期动作返回给事务尾部统一执行。
+     * 所有上报与下线事务都先按固定顺序更新实例行，再更新 subscription_ip 行，
+     * 避免多实例共享 IP 时出现跨表锁顺序反转。</p>
+     */
+    private Touch accept(String scope, String ip, Wire.ClientReport report, Wire.Subscription sub, long generation) {
+        // 旧代次的版本号可能已被新主重新分配，等待 SDK 提交新代次 ACK。
+        if (sub.getGeneration()!=generation) {
+            metrics.reportStaleGeneration();
+            return null;
+        }
+        InstanceReportRow row = new InstanceReportRow();
+        row.scope = scope;
+        row.dataSetId = sub.getDataSetId();
+        row.instance = report.getInstance();
+        row.boot = report.getBoot();
+        row.clientIp = ip;
+        row.sequence = report.getSequence();
+        row.revision = sub.getRevision();
+        row.fetched = sub.getFetched();
+        row.applied = sub.getApplied();
+        row.error = sub.getError();
+        row.notified = sub.getNotifiedVersion();
+        row.notifyFailedVersion = sub.getNotifyFailedVersion();
+        row.notifyError = sub.getNotifyError();
+        row.loadState = sub.getLoadState();
+        row.notificationPending = sub.hasNotificationPending() ? sub.getNotificationPending() : null;
+        // 稳态心跳的状态字段通常完全未变化：单条条件 UPDATE 即可刷新 seen 与 seq，避免行锁查询和整行 upsert。
+        // 只有状态变化、会话首次建立或序号过期时，才回退到原有完整流程完成 upsert 或重复判定。
+        if (sessions.heartbeat(row) > 0) {
+            metrics.reportHeartbeat();
+        } else {
+            Long last=sessions.lastSequence(scope,sub.getDataSetId(),report.getInstance(),report.getBoot());
+            if (last!=null && last>=report.getSequence()) {
+                metrics.reportDuplicate();
+                return null;
+            }
+            sessions.report(row);
+            metrics.reportStateChanged();
+        }
+        metrics.reportAccepted();
+        if (ip == null || ip.isEmpty()) return null;
+        return new Touch(scope, sub.getDataSetId(), ip, sub.getApplied());
+    }
+
+    /** 在实例行更新完成后按 scope、配置集、IP 和生效版本统一续期地址行。 */
+    private void touchAll(java.util.List<Touch> touches) {
+        if (touches.isEmpty()) return;
+        touches.sort(PresenceService::compareTouches);
+        for (Touch touch : touches) {
+            touchSubscription(touch.scope, touch.dataSetId, touch.ip, touch.applied);
+        }
+    }
+
+    /** 地址行固定加锁顺序：共享 IP 上多个实例按生效版本升序更新，最后保留最高生效版本。 */
+    private static int compareTouches(Touch left, Touch right) {
+        int result = left.scope.compareTo(right.scope);
+        if (result != 0) return result;
+        result = left.dataSetId.compareTo(right.dataSetId);
+        if (result != 0) return result;
+        result = left.ip.compareTo(right.ip);
+        if (result != 0) return result;
+        return Long.compare(left.applied, right.applied);
+    }
+
+    /** 按固定顺序比较批量项，确保不同事务以相同顺序获取实例行和地址行锁。 */
+    private static int compareBatchItems(BatchItem left, BatchItem right) {
+        int result = left.scope.compareTo(right.scope);
+        if (result != 0) return result;
+        result = left.subscription.getDataSetId().compareTo(right.subscription.getDataSetId());
+        if (result != 0) return result;
+        result = left.report.getInstance().compareTo(right.report.getInstance());
+        if (result != 0) return result;
+        result = left.report.getBoot().compareTo(right.report.getBoot());
+        if (result != 0) return result;
+        String leftIp = left.clientIp == null ? "" : left.clientIp;
+        String rightIp = right.clientIp == null ? "" : right.clientIp;
+        return leftIp.compareTo(rightIp);
+    }
+
+    /** 节点聚合后待批量刷新的单条上报。 */
+    public static final class IncomingReport {
+        final String scope;
+        final String clientIp;
+        final Wire.ClientReport report;
+
+        public IncomingReport(String scope, String clientIp, Wire.ClientReport report) {
+            this.scope = scope;
+            this.clientIp = clientIp;
+            this.report = report;
+        }
+    }
+
+    /** 批量事务内按订阅展开后的工作项，便于统一排序加锁。 */
+    private static final class BatchItem {
+        final String scope;
+        final String clientIp;
+        final Wire.ClientReport report;
+        final Wire.Subscription subscription;
+        final long generation;
+
+        BatchItem(String scope, String clientIp, Wire.ClientReport report,
+                  Wire.Subscription subscription, long generation) {
+            this.scope = scope;
+            this.clientIp = clientIp;
+            this.report = report;
+            this.subscription = subscription;
+            this.generation = generation;
+        }
+    }
+
+    /** 事务尾部待执行的地址续期动作。 */
+    private static final class Touch {
+        final String scope;
+        final String dataSetId;
+        final String ip;
+        final long applied;
+
+        Touch(String scope, String dataSetId, String ip, long applied) {
+            this.scope = scope;
+            this.dataSetId = dataSetId;
+            this.ip = ip;
+            this.applied = applied;
         }
     }
 
@@ -116,8 +246,11 @@ public class PresenceService {
         int offline = 0;
         int retained = 0;
         // 与 report 相同的排序顺序更新会话行与地址行，避免多个连接关闭和上报互相死锁。
-        for (String dataSetId : new java.util.TreeSet<>(dataSetIds)) {
+        java.util.Set<String> sortedDataSets = new java.util.TreeSet<>(dataSetIds);
+        for (String dataSetId : sortedDataSets) {
             sessions.markDisconnected(scope, dataSetId, instance, boot, sequence);
+        }
+        for (String dataSetId : sortedDataSets) {
             if (!known) continue;
             if (ips.expireIfNoActiveSession(scope, dataSetId, clientIp, retention.activeSeconds()) > 0) {
                 ips.log(scope, dataSetId, clientIp, "OFFLINE", "DISCONNECT");
