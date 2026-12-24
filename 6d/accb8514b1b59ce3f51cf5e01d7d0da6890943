@@ -1,0 +1,52 @@
+README.md
+  h_3407f4a8b1f0e2 31,40-76,407
+config/observability/README.md
+  h_3407f4a8b1f0e2 1-53
+config/observability/alerts.yml
+  h_3407f4a8b1f0e2 1-161
+config/observability/grafana-dashboard.json
+  h_3407f4a8b1f0e2 1-1219
+config/observability/prometheus.yml
+  h_3407f4a8b1f0e2 1-53
+docs/架构设计.md
+  h_3407f4a8b1f0e2 104,109,428-429,441,451
+kaer-control/src/main/java/meepio/kaer/server/site/Replication.java
+  h_3407f4a8b1f0e2 133-139,193-196
+kaer-control/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 14-26
+kaer-distributor/src/main/java/meepio/kaer/server/distribution/Distribution.java
+  h_3407f4a8b1f0e2 227-228,267-268
+kaer-distributor/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 51-63
+kaer-server-common/src/main/java/meepio/kaer/server/observability/HealthApi.java
+  h_3407f4a8b1f0e2 1-79
+kaer-server-common/src/main/java/meepio/kaer/server/observability/HikariMetricsPostProcessor.java
+  h_3407f4a8b1f0e2 1-41
+kaer-server-common/src/main/java/meepio/kaer/server/observability/KaerMetrics.java
+  h_3407f4a8b1f0e2 10,54-61,262-269,424-452
+kaer-server-common/src/main/java/meepio/kaer/server/observability/KaerRuntimeMetrics.java
+  h_3407f4a8b1f0e2 1-48
+kaer-server-common/src/main/java/meepio/kaer/server/observability/NodeHealth.java
+  h_3407f4a8b1f0e2 1-186
+kaer-server-common/src/main/java/meepio/kaer/server/observability/ObservabilityConfiguration.java
+  h_3407f4a8b1f0e2 5-7,16-18,24-26,30-52
+kaer-server/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 49-61
+kaer-server/src/test/java/meepio/kaer/server/observability/HealthApiTest.java
+  h_3407f4a8b1f0e2 1-119
+kaer-server/src/test/java/meepio/kaer/server/observability/NodeHealthTest.java
+  h_3407f4a8b1f0e2 1-191
+kaer-server/src/test/java/meepio/kaer/server/observability/ObservabilityIntegrationTest.java
+  h_3407f4a8b1f0e2 1-53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6daccb8514b1b59ce3f51cf5e01d7d0da6890943",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
