@@ -7,6 +7,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import org.springframework.stereotype.Component;
 
@@ -50,6 +51,14 @@ public class KaerMetrics {
     private final AtomicLong replicationPendingReceipts = new AtomicLong();
     /** 最近一次副本成功同步时间，单位为秒。 */
     private final AtomicLong replicationLastSyncTimestamp = new AtomicLong();
+    /** 分发节点是否正在运行轮询调度；控制面进程保持 false，健康检查据此跳过分发判定。 */
+    private final AtomicBoolean distributionActive = new AtomicBoolean();
+    /** 分发节点启动时间，单位为秒；首次轮询成功前作为就绪宽限起点。 */
+    private final AtomicLong distributionStartedAt = new AtomicLong();
+    /** 副本节点是否处于复制跟随状态；主站或已提升节点为 false，健康检查跳过复制判定。 */
+    private final AtomicBoolean replicationActive = new AtomicBoolean();
+    /** 副本进入复制跟随状态的时间，单位为秒；首轮同步完成前作为就绪宽限起点。 */
+    private final AtomicLong replicationStartedAt = new AtomicLong();
 
     /** 新建立 Watch 连接的累计次数。 */
     private final Counter watchesOpened;
@@ -250,6 +259,14 @@ public class KaerMetrics {
         gauge(registry, "kaer.replication.lag", "最近一次同步观测到的最大配置集修订落后量", replicationLag);
         gauge(registry, "kaer.replication.pending.receipts", "最近一次同步观测到的待确认交付数", replicationPendingReceipts);
         gauge(registry, "kaer.replication.last.sync.timestamp.seconds", "最近一次副本同步成功时间", replicationLastSyncTimestamp);
+        // 角色激活状态使用 0/1 仪表暴露，供 Prometheus 告警区分当前节点是否承担分发或复制职责，
+        // 避免控制面、主站节点因未启用对应后台任务而误报鲜度告警。
+        Gauge.builder("kaer.distribution.active", distributionActive, value -> value.get() ? 1.0 : 0.0)
+                .description("当前节点是否正在运行分发轮询调度，1 为运行中")
+                .register(registry);
+        Gauge.builder("kaer.replication.active", replicationActive, value -> value.get() ? 1.0 : 0.0)
+                .description("当前节点是否处于副本复制跟随状态，1 为跟随中")
+                .register(registry);
     }
 
     /** 新连接建立时累计计数并增加当前在线连接数，避免轮询线程每秒全量扫描连接。 */
@@ -403,6 +420,35 @@ public class KaerMetrics {
     public void reportDuplicate() { reportDuplicates.increment(); }
     /** 站点代次不一致，跳过旧代次报告。 */
     public void reportStaleGeneration() { reportStaleGenerations.increment(); }
+
+    /** 标记分发轮询调度已启动并记录启动时间，用于节点健康检查的分发宽限窗口。 */
+    public void distributionStarted() {
+        distributionStartedAt.set(System.currentTimeMillis() / 1000L);
+        distributionActive.set(true);
+    }
+    /** 标记分发轮询调度已停止，健康检查不再判定该节点的分发状态。 */
+    public void distributionStopped() { distributionActive.set(false); }
+    /** 当前进程是否正在运行分发轮询调度。 */
+    public boolean isDistributionActive() { return distributionActive.get(); }
+    /** 分发调度启动时间，单位为秒。 */
+    public long distributionStartedAtSeconds() { return distributionStartedAt.get(); }
+    /** 最近一次成功轮询时间，单位为秒；尚未成功时为 0。 */
+    public long lastPollTimestampSeconds() { return lastPollTimestamp.get(); }
+
+    /** 标记副本进入复制跟随状态；仅首次进入时记录启动时间，避免每轮同步重置宽限起点。 */
+    public void replicationStarted() {
+        if (replicationActive.compareAndSet(false, true)) {
+            replicationStartedAt.set(System.currentTimeMillis() / 1000L);
+        }
+    }
+    /** 标记副本已停止复制跟随（封写、提升为主站或停机），健康检查跳过复制判定。 */
+    public void replicationStopped() { replicationActive.set(false); }
+    /** 当前进程是否处于副本复制跟随状态。 */
+    public boolean isReplicationActive() { return replicationActive.get(); }
+    /** 副本进入复制跟随状态的时间，单位为秒。 */
+    public long replicationStartedAtSeconds() { return replicationStartedAt.get(); }
+    /** 最近一次副本同步成功时间，单位为秒；尚未成功时为 0。 */
+    public long replicationLastSyncTimestampSeconds() { return replicationLastSyncTimestamp.get(); }
 
     /** 副本同步成功，更新落后量、待确认数和同步时间。 */
     public void replicationSyncSucceeded(long lag, long pending, long nanos) {

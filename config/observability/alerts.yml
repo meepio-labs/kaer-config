@@ -1,0 +1,161 @@
+# Kaer 配置中心告警规则示例。
+# 规则通过指标公共标签 kaer_role 区分节点职责，避免控制面没有分发调度、
+# 主站没有复制跟随任务时产生误报。阈值请结合部署规模和轮询间隔调整。
+groups:
+  - name: kaer-node-availability
+    rules:
+      - alert: KaerNodeDown
+        expr: up{job=~"kaer-.*"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Kaer 节点指标抓取失败"
+          description: "{{ $labels.instance }} 连续 1 分钟无法抓取指标，进程可能已退出、端口不可达或管理员令牌失效。"
+
+  - name: kaer-distribution
+    rules:
+      - alert: KaerDistributionPollStale
+        expr: kaer_distribution_active == 1 and (time() - kaer_distribution_last_poll_timestamp_seconds) > 30
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Kaer 分发轮询长时间未成功"
+          description: "{{ $labels.instance }} 承担分发职责，但最近一次成功轮询距今超过 30 秒，客户端可能无法及时收到配置目标变化。"
+
+      - alert: KaerDistributionPollFailures
+        expr: increase(kaer_distribution_poll_failures_total[5m]) > 3
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 分发轮询持续失败"
+          description: "{{ $labels.instance }} 最近 5 分钟轮询失败超过 3 次，请检查数据库、订阅工作空间和变更扫描。"
+
+      - alert: KaerDistributionChangeScanFailures
+        expr: increase(kaer_distribution_change_scan_failures_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 增量变更扫描失败"
+          description: "{{ $labels.instance }} 近期扫描 target_change 失败，增量通知可能依赖全量核对兜底。"
+
+      - alert: KaerDistributionBacklog
+        expr: (kaer_distribution_dispatch_queue > 3000) or (kaer_distribution_retry_queue > 1000)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 分发队列积压"
+          description: "{{ $labels.instance }} 分发队列或背压重试队列持续处于高位，客户端目标通知可能延迟。"
+
+      - alert: KaerDistributionTargetSendFailures
+        expr: increase(kaer_distribution_targets_failed_total[5m]) > 5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 目标通知写入失败"
+          description: "{{ $labels.instance }} 近期向客户端下行流写入目标通知失败，连接会被关闭并由客户端重连。"
+
+      - alert: KaerSnapshotTargetMismatchBurst
+        expr: increase(kaer_distribution_snapshot_target_mismatches_total[5m]) > 10
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 快照目标版本不一致偏多"
+          description: "{{ $labels.instance }} 近期 GetSnapshot 目标校验拒绝次数偏高，可能存在发布节奏过快或客户端目标滞后。"
+
+      - alert: KaerSnapshotFetchFailures
+        expr: increase(kaer_distribution_snapshot_fetch_failures_total[5m]) > 10
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 快照拉取失败偏多"
+          description: "{{ $labels.instance }} 近期 GetSnapshot 失败次数偏高，请检查数据库、快照正文与目标计划一致性。"
+
+  - name: kaer-instance-reports
+    rules:
+      - alert: KaerInstanceReportPersistFailures
+        expr: increase(kaer_instance_reports_persist_failures_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 实例报告异步持久化失败"
+          description: "{{ $labels.instance }} 近期实例上报写入数据库失败，控制台在线状态和生效版本可能滞后。"
+
+      - alert: KaerInstanceReportQueueRejected
+        expr: increase(kaer_instance_reports_queue_rejected_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 实例报告队列已满"
+          description: "{{ $labels.instance }} 实例上报队列出现拒绝，报告将等待下一次心跳重试，请评估上报线程数或写入能力。"
+
+  - name: kaer-replication
+    rules:
+      - alert: KaerReplicationStale
+        expr: kaer_replication_active == 1 and (time() - kaer_replication_last_sync_timestamp_seconds) > 60
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Kaer 跨机房复制长时间未成功"
+          description: "{{ $labels.instance }} 处于副本复制跟随状态，但最近一次成功同步距今超过 60 秒，异地配置副本可能落后。"
+
+      - alert: KaerReplicationSyncFailures
+        expr: increase(kaer_replication_sync_failures_total[5m]) > 3
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 跨机房复制持续失败"
+          description: "{{ $labels.instance }} 最近 5 分钟副本同步失败超过 3 次，请检查主站连通性、复制凭证和数据库。"
+
+      - alert: KaerReplicationLagHigh
+        expr: kaer_replication_active == 1 and kaer_replication_lag > 100
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 跨机房复制修订落后偏高"
+          description: "{{ $labels.instance }} 副本观测到的最大配置集修订落后量超过 100，请评估主站发布速率和复制容量。"
+
+  - name: kaer-jvm-database
+    rules:
+      - alert: KaerJvmHeapPressure
+        expr: |
+          sum by (instance) (jvm_memory_used_bytes{area="heap"})
+          /
+          clamp_min(sum by (instance) (jvm_memory_max_bytes{area="heap"}), 1)
+          > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 节点 JVM 堆使用率偏高"
+          description: "{{ $labels.instance }} JVM 堆使用率连续 10 分钟超过 90%，请检查连接数、缓存条目与堆配置。"
+
+      - alert: KaerHikariPoolPending
+        expr: hikaricp_connections_pending > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 数据库连接池等待偏高"
+          description: "{{ $labels.instance }} HikariCP 等待连接的线程持续偏高，可能拖慢配置查询与实例上报。"
+
+      - alert: KaerHikariConnectionTimeout
+        expr: increase(hikaricp_connections_timeout_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 数据库连接池获取连接超时"
+          description: "{{ $labels.instance }} 近期出现 HikariCP 获取连接超时，请检查数据库负载和连接池上限。"

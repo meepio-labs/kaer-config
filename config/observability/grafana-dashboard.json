@@ -1,0 +1,1219 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "在线节点数",
+      "description": "当前成功抓取到指标的 Kaer 节点数量。",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count(up{job=~\"kaer-.*\"} == 1)",
+          "legendFormat": "{{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "在线 Watch 连接",
+      "description": "所有分发节点当前在线 Watch 连接总数。",
+      "gridPos": {
+        "h": 4,
+        "w": 5,
+        "x": 4,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(kaer_distribution_active_watches{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "在线订阅总数",
+      "description": "所有分发节点当前在线配置集订阅总数。",
+      "gridPos": {
+        "h": 4,
+        "w": 5,
+        "x": 9,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(kaer_distribution_active_subscriptions{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "待刷新连接",
+      "description": "当前存在待发送目标变更的连接数。",
+      "gridPos": {
+        "h": 4,
+        "w": 5,
+        "x": 14,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(kaer_distribution_pending_watches{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "待确认交付计划",
+      "description": "跨机房复制最近观测到的待确认交付数。",
+      "gridPos": {
+        "h": 4,
+        "w": 5,
+        "x": 19,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(kaer_replication_pending_receipts{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "连接与订阅趋势",
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(kaer_distribution_active_watches{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "在线连接"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(kaer_distribution_active_subscriptions{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "在线订阅"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "分发队列与背压",
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(kaer_distribution_pending_watches{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "待刷新连接"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(kaer_distribution_dispatch_queue{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "分发队列"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(kaer_distribution_retry_queue{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "背压重试队列"
+        },
+        {
+          "refId": "D",
+          "expr": "sum(kaer_distribution_reconcile_queue{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "全量核对队列"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "轮询速率与失败",
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 12
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance) (rate(kaer_distribution_poll_runs_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 轮询/秒"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (instance) (rate(kaer_distribution_poll_failures_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 失败/秒"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "轮询与快照处理耗时",
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 12
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (instance) (kaer_distribution_poll_seconds_max{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}} 轮询最大耗时"
+        },
+        {
+          "refId": "B",
+          "expr": "max by (instance) (kaer_distribution_snapshot_fetch_seconds_max{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}} GetSnapshot 最大耗时"
+        },
+        {
+          "refId": "C",
+          "expr": "max by (instance) (kaer_distribution_plan_load_seconds_max{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}} 目标计划加载最大耗时"
+        }
+      ]
+    },
+    {
+      "id": 30,
+      "type": "timeseries",
+      "title": "目标通知发送结果",
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 20
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance) (rate(kaer_distribution_targets_sent_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 成功/秒"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (instance) (rate(kaer_distribution_targets_deferred_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 延迟/秒"
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (instance) (rate(kaer_distribution_targets_failed_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 失败/秒"
+        }
+      ]
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "快照拉取与压缩",
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 20
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance) (rate(kaer_distribution_snapshot_fetches_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 拉取/秒"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (instance) (rate(kaer_distribution_snapshot_fetch_failures_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 失败/秒"
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (instance) (rate(kaer_distribution_snapshot_compression_used_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} Gzip/秒"
+        },
+        {
+          "refId": "D",
+          "expr": "sum by (instance) (rate(kaer_distribution_snapshot_compression_bypassed_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 未压缩/秒"
+        }
+      ]
+    },
+    {
+      "id": 40,
+      "type": "timeseries",
+      "title": "目标计划缓存命中率",
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 28
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance) (rate(kaer_distribution_plan_cache_hits_total{kaer_role=~\"$kaer_role\"}[5m])) / clamp_min(sum by (instance) (rate(kaer_distribution_plan_cache_hits_total{kaer_role=~\"$kaer_role\"}[5m]) + rate(kaer_distribution_plan_cache_misses_total{kaer_role=~\"$kaer_role\"}[5m])), 1e-9)",
+          "legendFormat": "{{instance}} 命中率"
+        }
+      ]
+    },
+    {
+      "id": 41,
+      "type": "timeseries",
+      "title": "快照正文缓存",
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 28
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance) (kaer_distribution_snapshot_cache_entries{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}} 条目数"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (instance) (kaer_distribution_snapshot_cache_bytes{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}} 占用字节"
+        }
+      ]
+    },
+    {
+      "id": 50,
+      "type": "timeseries",
+      "title": "实例上报与持久化",
+      "description": "实例上报接收、持久化与队列拒绝情况。",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 36
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance) (rate(kaer_instance_reports_received_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 接收/秒"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (instance) (rate(kaer_instance_reports_accepted_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 接受/秒"
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (instance) (rate(kaer_instance_reports_heartbeat_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 心跳/秒"
+        },
+        {
+          "refId": "D",
+          "expr": "sum by (instance) (rate(kaer_instance_reports_persist_failures_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 持久化失败/秒"
+        },
+        {
+          "refId": "E",
+          "expr": "sum by (instance) (rate(kaer_instance_reports_queue_rejected_total{kaer_role=~\"$kaer_role\"}[1m]))",
+          "legendFormat": "{{instance}} 队列拒绝/秒"
+        }
+      ]
+    },
+    {
+      "id": 51,
+      "type": "timeseries",
+      "title": "跨机房复制状态",
+      "description": "仅副本节点会产生实际复制状态；主站节点复制激活为 0。",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 36
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (instance) (kaer_replication_lag{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}} 最大修订落后"
+        },
+        {
+          "refId": "B",
+          "expr": "max by (instance) (kaer_replication_pending_receipts{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}} 待确认交付"
+        },
+        {
+          "refId": "C",
+          "expr": "max by (instance) (time() - kaer_replication_last_sync_timestamp_seconds{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}} 距上次成功同步(秒)"
+        }
+      ]
+    },
+    {
+      "id": 60,
+      "type": "timeseries",
+      "title": "HikariCP 连接池",
+      "description": "连接池 active、idle、pending 与 max 连接数。",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 44
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance) (hikaricp_connections_active{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}} active"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (instance) (hikaricp_connections_idle{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}} idle"
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (instance) (hikaricp_connections_pending{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}} pending"
+        },
+        {
+          "refId": "D",
+          "expr": "sum by (instance) (hikaricp_connections_max{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}} max"
+        }
+      ]
+    },
+    {
+      "id": 61,
+      "type": "timeseries",
+      "title": "HikariCP 获取连接耗时",
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 44
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (instance) (hikaricp_connections_acquire_seconds_max{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}} 最大获取耗时"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (instance) (rate(hikaricp_connections_timeout_total{kaer_role=~\"$kaer_role\"}[5m]))",
+          "legendFormat": "{{instance}} 超时/秒"
+        }
+      ]
+    },
+    {
+      "id": 70,
+      "type": "timeseries",
+      "title": "JVM 堆内存",
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 52
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance) (jvm_memory_used_bytes{area=\"heap\",kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}} 已用"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (instance) (jvm_memory_max_bytes{area=\"heap\",kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}} 上限"
+        }
+      ]
+    },
+    {
+      "id": 71,
+      "type": "timeseries",
+      "title": "JVM 线程与 CPU",
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 52
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance) (jvm_threads_live_threads{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}} 活跃线程"
+        },
+        {
+          "refId": "B",
+          "expr": "avg by (instance) (process_cpu_usage{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}} 进程 CPU"
+        },
+        {
+          "refId": "C",
+          "expr": "avg by (instance) (jvm_gc_pause_seconds_max{kaer_role=~\"$kaer_role\"})",
+          "legendFormat": "{{instance}} GC 最大暂停"
+        }
+      ]
+    },
+    {
+      "id": 80,
+      "type": "timeseries",
+      "title": "节点抓取状态",
+      "description": "1 表示指标抓取成功，0 表示失败。",
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 60
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{job=~\"kaer-.*\"}",
+          "legendFormat": "{{job}} {{instance}}"
+        }
+      ]
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": [
+    "kaer",
+    "config-center"
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "DS_PROMETHEUS",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "hide": 0,
+        "refresh": 1,
+        "regex": "",
+        "current": {},
+        "options": [],
+        "includeAll": false,
+        "multi": false
+      },
+      {
+        "name": "kaer_role",
+        "label": "节点角色",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS_PROMETHEUS}"
+        },
+        "query": {
+          "query": "label_values(kaer_distribution_active, kaer_role)",
+          "refId": "StandardVariableQuery"
+        },
+        "definition": "label_values(kaer_distribution_active, kaer_role)",
+        "refresh": 2,
+        "sort": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": []
+      }
+    ]
+  },
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Kaer 配置中心总览",
+  "uid": "kaer-overview",
+  "version": 1,
+  "weekStart": ""
+}
