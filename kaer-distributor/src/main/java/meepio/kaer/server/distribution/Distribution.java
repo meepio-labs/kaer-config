@@ -120,6 +120,17 @@ public class Distribution implements ServerInterceptor {
         thread.setDaemon(true);
         return thread;
     });
+    /**
+     * Watch 空闲连接清理调度器。
+     *
+     * <p>独立于轮询线程，避免慢数据库查询拖延空闲连接清理；只做轻量的空闲判断和关闭动作，
+     * 不在调度线程执行数据库操作。</p>
+     */
+    private final ScheduledExecutorService watchIdleScheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "kaer-distribution-watch-idle");
+        thread.setDaemon(true);
+        return thread;
+    });
     /** 保存订阅方最近报告的拉取、生效及错误状态。 */
     private final PresenceService instances;
     /** 把客户端 Bearer 凭证映射为其授权范围。 */
@@ -171,6 +182,10 @@ public class Distribution implements ServerInterceptor {
     @Value("${kaer.distribution.report-retry-base-ms:1000}") long reportRetryBaseMillis = 1000;
     /** 实例报告落库失败后的最大重试延迟毫秒，避免长期故障时无限拉长恢复时间或形成忙循环。 */
     @Value("${kaer.distribution.report-retry-max-ms:30000}") long reportRetryMaxMillis = 30000;
+    /** Watch 应用层空闲超时毫秒；客户端每 10 秒发送一次完整报告，<=0 时关闭空闲清理。 */
+    @Value("${kaer.distribution.watch-idle-ms:90000}") long watchIdleMillis = 90000;
+    /** Watch 空闲巡检间隔毫秒；实际间隔不会超过空闲超时的三分之一，避免清理延迟过大。 */
+    @Value("${kaer.distribution.watch-idle-sweep-ms:5000}") long watchIdleSweepMillis = 5000;
     /** 上一次全量核对时间，只由调度线程读写。 */
     private long lastReconcileAt;
     /** gRPC 服务监听地址。 */
@@ -248,6 +263,12 @@ public class Distribution implements ServerInterceptor {
         // 允许测试缩短轮询间隔，但限制最小 10 毫秒，避免配置错误形成忙循环。
         long poll = Math.max(10L, pollMillis);
         timer.scheduleWithFixedDelay(this::poll, poll, poll, TimeUnit.MILLISECONDS);
+        // 应用层空闲清理兜底半开连接和停止上报的客户端，释放其占用的订阅索引与待处理状态。
+        if (watchIdleMillis > 0) {
+            long idle = Math.max(10L, watchIdleMillis);
+            long sweep = Math.max(10L, Math.min(watchIdleSweepMillis <= 0 ? idle / 3 : watchIdleSweepMillis, idle / 3));
+            watchIdleScheduler.scheduleWithFixedDelay(this::closeIdleWatches, sweep, sweep, TimeUnit.MILLISECONDS);
+        }
         // 分发轮询调度已启动，健康检查据此启用分发鲜度判定并开始计算启动宽限窗口。
         metrics.distributionStarted();
     }
@@ -266,6 +287,7 @@ public class Distribution implements ServerInterceptor {
         timer.shutdownNow();
         notifyJitterScheduler.shutdownNow();
         reportRetryScheduler.shutdownNow();
+        watchIdleScheduler.shutdownNow();
         ThreadPoolExecutor pool = dispatch;
         if (pool != null) pool.shutdownNow();
         Server currentServer = server;
@@ -427,6 +449,28 @@ public class Distribution implements ServerInterceptor {
             revoked++;
         }
         if (revoked > 0) LOG.info("closed {} active watch(es) after client credential revocation", revoked);
+    }
+
+    /**
+     * 主动关闭超过空闲阈值的 Watch 连接。
+     *
+     * <p>客户端稳态下每 10 秒发送一次完整状态报告，服务端据此刷新连接活跃时间。超过阈值没有任何有效
+     * 上行报告的连接按半开或失联处理，先移除订阅索引再以 DEADLINE_EXCEEDED 关闭下层流，客户端会按
+     * 既有重连策略重新建立连接并恢复订阅。</p>
+     */
+    private void closeIdleWatches() {
+        if (stopped.get()) return;
+        long idleNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(10L, watchIdleMillis));
+        long now = System.nanoTime();
+        int closed = 0;
+        for (Watch watch : watches) {
+            if (watch.closed || now - watch.lastActivityNanos < idleNanos) continue;
+            if (!removeWatch(watch)) continue;
+            metrics.watchIdleClosed();
+            watch.closeWithError(Status.DEADLINE_EXCEEDED.withDescription("watch idle timeout"));
+            closed++;
+        }
+        if (closed > 0) LOG.info("closed {} idle watch(es)", closed);
     }
 
     /**
@@ -778,6 +822,8 @@ public class Distribution implements ServerInterceptor {
         private int reportFailures;
         /** 流是否已结束，结束后拒绝新的订阅注册和目标发送。 */
         private volatile boolean closed;
+        /** 最近一次通过校验的上行报告时间，用于应用层空闲连接清理；建流时开始计时。 */
+        private volatile long lastActivityNanos = System.nanoTime();
         /** 最近通过检查的订阅报告，用于确定需扫描哪些集。 */
         Wire.ClientReport last;
 
@@ -800,6 +846,7 @@ public class Distribution implements ServerInterceptor {
                 if (removeWatch(this)) closeWithError(Status.INVALID_ARGUMENT);
                 return;
             }
+            lastActivityNanos = System.nanoTime();
             // 格式校验通过后先进入异步持久化槽，gRPC 上行回调线程不再等待数据库事务提交。
             offerReport(report);
             List<String> added = new ArrayList<>();
