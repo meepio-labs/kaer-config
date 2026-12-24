@@ -25,6 +25,8 @@ public class TargetPlanCacheTest {
         final AtomicInteger deliveryIpCalls = new AtomicInteger();
         final AtomicInteger grayIpCalls = new AtomicInteger();
         final AtomicReference<TargetPlanRow> row = new AtomicReference<>();
+        /** 非空时模拟数据库查询异常，用于验证失败结果不会进入缓存。 */
+        final AtomicReference<RuntimeException> failure = new AtomicReference<>();
     }
 
     /** 用动态代理实现 ReleaseMapper，只响应本测试关注的目标计划相关查询。 */
@@ -36,6 +38,7 @@ public class TargetPlanCacheTest {
                     switch (method.getName()) {
                         case "targetPlan":
                             fixture.planCalls.incrementAndGet();
+                            if (fixture.failure.get() != null) throw fixture.failure.get();
                             return fixture.row.get();
                         case "deliveryIps":
                             fixture.deliveryIpCalls.incrementAndGet();
@@ -186,5 +189,39 @@ public class TargetPlanCacheTest {
         Thread.sleep(120L);
         assertNotNull(cache.get("a/orders/prod", "orders"));
         assertEquals(2, fixture.planCalls.get());
+    }
+
+    /**
+     * 数据库瞬时故障时目标计划加载必须直接失败且不写入缓存，恢复后的下一次读取要重新查询并成功缓存。
+     *
+     * <p>如果把异常或“无计划”写入 Caffeine，故障期间所有连接都会被当作没有配置，恢复后还会继续命中错误结果。</p>
+     */
+    @Test public void loadFailureIsNotCachedAndRecoversAfterDatabaseReturns() {
+        Fixture fixture = new Fixture();
+        fixture.failure.set(new IllegalStateException("database unavailable"));
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        TargetPlanCache cache = new TargetPlanCache(mapper(fixture), new KaerMetrics(registry));
+
+        try {
+            cache.get("a/orders/prod", "orders");
+            fail("Expected database failure");
+        } catch (IllegalStateException expected) {
+            // 故障原样向上抛出，由分发层保留 pending 并等待重试。
+        }
+        assertEquals(1, fixture.planCalls.get());
+        assertEquals(1.0, registry.get("kaer.distribution.plan.cache.load.failures").counter().count(), 0.0);
+        assertEquals(0.0, registry.get("kaer.distribution.plan.cache.loads").counter().count(), 0.0);
+
+        fixture.failure.set(null);
+        fixture.row.set(configRow());
+        TargetPlan recovered = cache.get("a/orders/prod", "orders");
+        assertNotNull(recovered);
+        assertEquals(2, fixture.planCalls.get());
+        assertEquals(1.0, registry.get("kaer.distribution.plan.cache.loads").counter().count(), 0.0);
+
+        // 恢复后缓存生效，同一配置集继续共享同一份计划对象。
+        assertSame(recovered, cache.get("a/orders/prod", "orders"));
+        assertEquals(2, fixture.planCalls.get());
+        assertEquals(1.0, registry.get("kaer.distribution.plan.cache.hits").counter().count(), 0.0);
     }
 }

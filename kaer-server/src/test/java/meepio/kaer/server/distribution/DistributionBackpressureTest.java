@@ -1,0 +1,433 @@
+package meepio.kaer.server.distribution;
+
+import io.grpc.Context;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
+import io.grpc.stub.ServerCallStreamObserver;
+import io.grpc.stub.StreamObserver;
+import io.micrometer.core.instrument.MeterRegistry;
+import meepio.kaer.protocol.Wire;
+import meepio.kaer.server.KaerServer;
+import meepio.kaer.server.release.ReleaseCommand;
+import meepio.kaer.server.release.ReleaseService;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import org.junit.Test;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.jdbc.core.JdbcTemplate;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+/** 验证分发下行背压、批量上限、发送失败清理、慢连接隔离以及数据库故障后的恢复。 */
+public class DistributionBackpressureTest {
+    /** 测试使用的隔离范围。 */
+    private static final String SCOPE = "a/backpressure/prod";
+    /** 允许测试手工调用私有分发方法的反射入口。 */
+    private static Context.Key<String> contextKey(String fieldName) throws Exception {
+        Field field = Distribution.class.getDeclaredField(fieldName);
+        field.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Context.Key<String> key = (Context.Key<String>) field.get(null);
+        return key;
+    }
+
+    /** 读取私有字段，用于断言内部队列和连接集合的真实状态。 */
+    private static Object field(Object target, String name) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
+    }
+
+    /** 通过反射读取当前在线连接集合。 */
+    @SuppressWarnings("unchecked")
+    private static Set<Object> watches(Distribution distribution) throws Exception {
+        return (Set<Object>) field(distribution, "watches");
+    }
+
+    /** 手工触发一轮轮询，避免测试依赖真实定时器。 */
+    private static void poll(Distribution distribution) throws Exception {
+        Method method = Distribution.class.getDeclaredMethod("poll");
+        method.setAccessible(true);
+        method.invoke(distribution);
+    }
+
+    /** 在正确的 gRPC Context 中调用私有 watch 方法创建受控连接。 */
+    @SuppressWarnings("unchecked")
+    private static StreamObserver<Wire.ClientReport> openWatch(Distribution distribution, String instance,
+                                                               String clientIp, ServerCallStreamObserver<Wire.Target> out)
+            throws Exception {
+        Method method = Distribution.class.getDeclaredMethod("watch", StreamObserver.class);
+        method.setAccessible(true);
+        AtomicReference<StreamObserver<Wire.ClientReport>> result = new AtomicReference<>();
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        Context.current().withValues(contextKey("SCOPE"), SCOPE, contextKey("INSTANCE"), instance,
+                contextKey("CLIENT_IP"), clientIp).run(() -> {
+            try {
+                result.set((StreamObserver<Wire.ClientReport>) method.invoke(distribution, out));
+            } catch (Throwable failure) {
+                error.set(failure);
+            }
+        });
+        if (error.get() != null) throw new IllegalStateException(error.get());
+        return result.get();
+    }
+
+    /** 构造订阅报告并发送给服务端，触发首轮待分发标记。 */
+    private static void subscribe(StreamObserver<Wire.ClientReport> upstream, String instance, String... dataSetIds) {
+        Wire.ClientReport.Builder report = Wire.ClientReport.newBuilder()
+                .setInstance(instance).setBoot("boot-" + instance).setSequence(1);
+        for (String dataSetId : dataSetIds) {
+            report.addSubscriptions(Wire.Subscription.newBuilder().setDataSetId(dataSetId).build());
+        }
+        upstream.onNext(report.build());
+    }
+
+    /** 发布指定数量的配置集，供测试连接订阅。 */
+    private static void publish(ReleaseService releases, String... dataSetIds) throws Exception {
+        for (String dataSetId : dataSetIds) {
+            publishVersion(releases, 0, dataSetId, "timeout=3");
+        }
+    }
+
+    /** 在指定计划修订之上发布一份新配置，供验证故障期间变更积压后的恢复。 */
+    private static void publishVersion(ReleaseService releases, long baseRevision, String dataSetId,
+                                       String content) throws Exception {
+        ReleaseCommand command = new ReleaseCommand();
+        command.requestId = UUID.randomUUID().toString();
+        command.expectedRevision = baseRevision;
+        command.reason = "database-failure";
+        command.action = "publish";
+        command.content = content;
+        releases.change(SCOPE, dataSetId, command);
+    }
+
+    /** 临时重命名数据库表模拟瞬时数据库故障，后续测试步骤再恢复表名。 */
+    private static void renameTable(JdbcTemplate db, String from, String to) {
+        db.execute("ALTER TABLE " + from + " RENAME TO " + to);
+    }
+
+    /** 发送一份带订阅进度的报告，用于验证异步报告持久化在数据库故障后的恢复。 */
+    private static void report(StreamObserver<Wire.ClientReport> upstream, String instance, long sequence,
+                               String dataSetId, long version) {
+        Wire.Subscription subscription = Wire.Subscription.newBuilder()
+                .setDataSetId(dataSetId).setRevision(version).setFetched(version).setApplied(version).build();
+        upstream.onNext(Wire.ClientReport.newBuilder()
+                .setInstance(instance).setBoot("boot-" + instance).setSequence(sequence)
+                .addSubscriptions(subscription).build());
+    }
+
+    /** 启动真实分发上下文并将轮询间隔拉长，测试通过反射控制每轮扫描。 */
+    private static ConfigurableApplicationContext startContext(String token, String... extraArgs) {
+        SpringApplication app = new SpringApplication(KaerServer.class);
+        app.setWebApplicationType(WebApplicationType.NONE);
+        List<String> arguments = new ArrayList<>();
+        arguments.add("--kaer.release.local-only=true");
+        arguments.add("--kaer.grpc.port=0");
+        arguments.add("--kaer.clients=" + SCOPE + "=" + token);
+        arguments.add("--kaer.admins=" + SCOPE + "=" + UUID.randomUUID());
+        arguments.add("--kaer.distribution.poll-ms=600000");
+        arguments.add("--spring.datasource.url=jdbc:h2:mem:" + UUID.randomUUID());
+        Collections.addAll(arguments, extraArgs);
+        return app.run(arguments.toArray(new String[0]));
+    }
+
+    /** 测试下行状态的 gRPC 观察者，可控制可写状态、阻塞行为和写入异常。 */
+    private static class ControlledObserver extends ServerCallStreamObserver<Wire.Target> {
+        /** 当前是否可写，测试线程可通过 volatile 动态切换。 */
+        volatile boolean ready;
+        /** 是否在写入时模拟对端断开。 */
+        volatile boolean failOnNext;
+        /** 发送到该数量的目标后自动转为不可写，用于验证单批上限。 */
+        volatile int autoUnreadyAfter = -1;
+        /** 写入阻塞闸门，非空时 onNext 会等待闸门放行。 */
+        volatile CountDownLatch release;
+        /** 写入刚进入阻塞时通知测试线程。 */
+        volatile CountDownLatch entered;
+        /** 成功收到的目标列表。 */
+        final List<Wire.Target> sent = new CopyOnWriteArrayList<>();
+        /** 流上收到的错误状态。 */
+        final AtomicReference<Throwable> error = new AtomicReference<>();
+        /** 是否已经正常结束。 */
+        volatile boolean completed;
+        volatile boolean cancelled;
+
+        ControlledObserver(boolean ready) {
+            this.ready = ready;
+        }
+
+        @Override public void onNext(Wire.Target value) {
+            if (failOnNext) throw new IllegalStateException("simulated write failure");
+            CountDownLatch gate = release;
+            CountDownLatch signal = entered;
+            if (gate != null) {
+                signal.countDown();
+                try {
+                    gate.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("interrupted", e);
+                }
+            }
+            sent.add(value);
+            if (autoUnreadyAfter > 0 && sent.size() >= autoUnreadyAfter) ready = false;
+        }
+
+        @Override public void onError(Throwable t) { error.set(t); }
+        @Override public void onCompleted() { completed = true; }
+        @Override public boolean isReady() { return ready; }
+        @Override public void setOnReadyHandler(Runnable runnable) { }
+        @Override public void disableAutoInboundFlowControl() { }
+        @Override public void request(int count) { }
+        @Override public void setMessageCompression(boolean enable) { }
+        @Override public boolean isCancelled() { return cancelled; }
+        @Override public void setOnCancelHandler(Runnable runnable) { }
+        @Override public void setCompression(String compression) { }
+        @Override public void setOnCloseHandler(Runnable runnable) { }
+    }
+
+    /** 不可写时延迟发送并进入去重重试队列，恢复可写后按批次上限追平全部配置集。 */
+    @Test public void backpressureDefersRecoversHonorsBatchLimitAndDeduplicatesRetry() throws Exception {
+        String token = UUID.randomUUID().toString();
+        try (ConfigurableApplicationContext ctx = startContext(token,
+                "--kaer.distribution.flush-batch-size=2", "--kaer.distribution.retry-batch-size=8")) {
+            ReleaseService releases = ctx.getBean(ReleaseService.class);
+            Distribution distribution = ctx.getBean(Distribution.class);
+            MeterRegistry registry = ctx.getBean(MeterRegistry.class);
+            publish(releases, "one", "two", "three", "four", "five");
+            // 先初始化增量游标，避免首次轮询把历史发布忽略逻辑混入本次断言。
+            poll(distribution);
+
+            ControlledObserver observer = new ControlledObserver(false);
+            StreamObserver<Wire.ClientReport> upstream = openWatch(distribution, "instance-a", "127.0.0.1", observer);
+            subscribe(upstream, "instance-a", "one", "two", "three", "four", "five");
+
+            waitUntil(() -> registry.get("kaer.distribution.targets.deferred").counter().count() >= 1.0);
+            assertTrue(observer.sent.isEmpty());
+            assertEquals(1.0, registry.get("kaer.distribution.retry.queue").gauge().value(), 0.001);
+
+            // 同一连接被多次入队时，去重集合必须保证队列只保留一个引用。
+            Object watch = watches(distribution).iterator().next();
+            Method enqueue = Distribution.class.getDeclaredMethod("enqueueRetry", watch.getClass());
+            enqueue.setAccessible(true);
+            enqueue.invoke(distribution, watch);
+            enqueue.invoke(distribution, watch);
+            Collection<?> retryQueue = (Collection<?>) field(distribution, "retryQueue");
+            assertEquals(1, retryQueue.size());
+
+            // 恢复可写但只允许发送前两项，验证单连接每批不会超过 flush-batch-size。
+            observer.autoUnreadyAfter = 2;
+            observer.ready = true;
+            poll(distribution);
+            waitUntil(() -> observer.sent.size() == 2
+                    && registry.get("kaer.distribution.targets.deferred").counter().count() >= 2.0);
+            assertEquals(2, observer.sent.size());
+
+            // 再次恢复可写，剩余三项应在下一轮完整追平。
+            observer.autoUnreadyAfter = -1;
+            observer.ready = true;
+            poll(distribution);
+            waitUntil(() -> observer.sent.size() == 5);
+            assertEquals(5, observer.sent.size());
+            assertEquals(0.0, registry.get("kaer.distribution.retry.queue").gauge().value(), 0.001);
+        }
+    }
+
+    /** 下行写入抛出异常时必须移除订阅连接并记录失败，防止向已损坏流继续发送。 */
+    @Test public void writeFailureRemovesWatchAndCountsFailure() throws Exception {
+        String token = UUID.randomUUID().toString();
+        try (ConfigurableApplicationContext ctx = startContext(token,
+                "--kaer.distribution.flush-batch-size=8")) {
+            ReleaseService releases = ctx.getBean(ReleaseService.class);
+            Distribution distribution = ctx.getBean(Distribution.class);
+            MeterRegistry registry = ctx.getBean(MeterRegistry.class);
+            publish(releases, "one");
+            poll(distribution);
+
+            ControlledObserver observer = new ControlledObserver(true);
+            observer.failOnNext = true;
+            StreamObserver<Wire.ClientReport> upstream = openWatch(distribution, "instance-fail", "127.0.0.2", observer);
+            subscribe(upstream, "instance-fail", "one");
+
+            // 发送失败计数、连接关闭计数和下行错误回调由分发线程分步完成，必须全部观测到后再断言后续状态。
+            waitUntil(() -> registry.get("kaer.distribution.targets.failed").counter().count() >= 1.0
+                    && registry.get("kaer.distribution.watches.closed").counter().count() >= 1.0
+                    && observer.error.get() != null);
+            assertEquals(1.0, registry.get("kaer.distribution.watches.closed").counter().count(), 0.001);
+            assertEquals(0.0, registry.get("kaer.distribution.active.watches").gauge().value(), 0.001);
+            assertTrue(watches(distribution).isEmpty());
+            assertNotNull(observer.error.get());
+            assertTrue(observer.error.get() instanceof StatusRuntimeException);
+            assertEquals(Status.Code.CANCELLED,
+                    ((StatusRuntimeException) observer.error.get()).getStatus().getCode());
+        }
+    }
+
+    /** 一个连接的下行写入阻塞时，另一个健康连接仍应能及时收到目标通知。 */
+    @Test public void slowDownstreamDoesNotBlockHealthyConnection() throws Exception {
+        String token = UUID.randomUUID().toString();
+        try (ConfigurableApplicationContext ctx = startContext(token)) {
+            ReleaseService releases = ctx.getBean(ReleaseService.class);
+            Distribution distribution = ctx.getBean(Distribution.class);
+            publish(releases, "slow", "fast");
+            poll(distribution);
+
+            ControlledObserver slow = new ControlledObserver(true);
+            slow.entered = new CountDownLatch(1);
+            slow.release = new CountDownLatch(1);
+            ControlledObserver healthy = new ControlledObserver(true);
+            try {
+                StreamObserver<Wire.ClientReport> slowUpstream = openWatch(distribution, "instance-slow", "127.0.0.3", slow);
+                StreamObserver<Wire.ClientReport> fastUpstream = openWatch(distribution, "instance-fast", "127.0.0.4", healthy);
+                subscribe(slowUpstream, "instance-slow", "slow");
+                subscribe(fastUpstream, "instance-fast", "fast");
+
+                assertTrue("slow write should enter blocking observer", slow.entered.await(5, TimeUnit.SECONDS));
+                waitUntil(() -> healthy.sent.size() == 1);
+                assertEquals("fast", healthy.sent.get(0).getDataSetId());
+                // 慢连接此时仍被业务观察者阻塞，证明分发线程没有被串行锁住。
+                assertTrue(slow.sent.isEmpty());
+            } finally {
+                slow.release.countDown();
+            }
+            waitUntil(() -> slow.sent.size() == 1);
+        }
+    }
+
+    /** 增量变更扫描遇到数据库故障时应保留游标和连接，恢复后继续消费积压变更并补发目标。 */
+    @Test public void changeScanFailurePreservesCursorAndRecovers() throws Exception {
+        String token = UUID.randomUUID().toString();
+        try (ConfigurableApplicationContext ctx = startContext(token)) {
+            ReleaseService releases = ctx.getBean(ReleaseService.class);
+            Distribution distribution = ctx.getBean(Distribution.class);
+            MeterRegistry registry = ctx.getBean(MeterRegistry.class);
+            JdbcTemplate db = ctx.getBean(JdbcTemplate.class);
+            publish(releases, "scan");
+            // 首次轮询建立游标基线，避免把初始化阶段的行为混入故障断言。
+            poll(distribution);
+
+            ControlledObserver observer = new ControlledObserver(true);
+            StreamObserver<Wire.ClientReport> upstream = openWatch(distribution, "instance-scan", "127.0.0.1", observer);
+            subscribe(upstream, "instance-scan", "scan");
+            waitUntil(() -> observer.sent.size() == 1);
+
+            publishVersion(releases, 1, "scan", "timeout=4");
+            renameTable(db, "target_change", "target_change_offline");
+            double scanFailures = registry.get("kaer.distribution.change.scan.failures").counter().count();
+            double pollFailures = registry.get("kaer.distribution.poll.failures").counter().count();
+
+            poll(distribution);
+            assertEquals(scanFailures + 1.0,
+                    registry.get("kaer.distribution.change.scan.failures").counter().count(), 0.0);
+            assertEquals(pollFailures + 1.0,
+                    registry.get("kaer.distribution.poll.failures").counter().count(), 0.0);
+            assertEquals(1, observer.sent.size());
+            assertEquals(1.0, registry.get("kaer.distribution.active.watches").gauge().value(), 0.0);
+
+            renameTable(db, "target_change_offline", "target_change");
+            poll(distribution);
+            waitUntil(() -> observer.sent.size() == 2);
+            assertEquals(2L, observer.sent.get(1).getVersion());
+            assertEquals("scan", observer.sent.get(1).getDataSetId());
+            assertEquals(scanFailures + 1.0,
+                    registry.get("kaer.distribution.change.scan.failures").counter().count(), 0.0);
+        }
+    }
+
+    /** 目标计划查询故障时应保留 pending 并进入重试队列，数据库恢复后无需等新变更即可补发目标。 */
+    @Test public void targetPlanFailureKeepsPendingAndRecoversThroughRetryQueue() throws Exception {
+        String token = UUID.randomUUID().toString();
+        try (ConfigurableApplicationContext ctx = startContext(token)) {
+            ReleaseService releases = ctx.getBean(ReleaseService.class);
+            Distribution distribution = ctx.getBean(Distribution.class);
+            MeterRegistry registry = ctx.getBean(MeterRegistry.class);
+            JdbcTemplate db = ctx.getBean(JdbcTemplate.class);
+            publish(releases, "plan");
+            poll(distribution);
+
+            ControlledObserver observer = new ControlledObserver(true);
+            StreamObserver<Wire.ClientReport> upstream = openWatch(distribution, "instance-plan", "127.0.0.1", observer);
+            subscribe(upstream, "instance-plan", "plan");
+            waitUntil(() -> observer.sent.size() == 1);
+
+            publishVersion(releases, 1, "plan", "timeout=4");
+            renameTable(db, "config_set", "config_set_offline");
+            double loadFailures = registry.get("kaer.distribution.plan.cache.load.failures").counter().count();
+
+            poll(distribution);
+            waitUntil(() -> registry.get("kaer.distribution.plan.cache.load.failures").counter().count()
+                    >= loadFailures + 1.0);
+            waitUntil(() -> registry.get("kaer.distribution.retry.queue").gauge().value() >= 1.0);
+            assertEquals(1, observer.sent.size());
+            assertEquals(1.0, registry.get("kaer.distribution.active.watches").gauge().value(), 0.0);
+
+            renameTable(db, "config_set_offline", "config_set");
+            poll(distribution);
+            waitUntil(() -> observer.sent.size() == 2);
+            assertEquals(2L, observer.sent.get(1).getVersion());
+            assertEquals("plan", observer.sent.get(1).getDataSetId());
+        }
+    }
+
+    /** 实例报告落库失败时连接保持在线，后续报告到达并在数据库恢复后正常写入状态表。 */
+    @Test public void instanceReportPersistFailureDoesNotDropWatchAndRecovers() throws Exception {
+        String token = UUID.randomUUID().toString();
+        try (ConfigurableApplicationContext ctx = startContext(token)) {
+            ReleaseService releases = ctx.getBean(ReleaseService.class);
+            Distribution distribution = ctx.getBean(Distribution.class);
+            MeterRegistry registry = ctx.getBean(MeterRegistry.class);
+            JdbcTemplate db = ctx.getBean(JdbcTemplate.class);
+            publish(releases, "report");
+            poll(distribution);
+
+            ControlledObserver observer = new ControlledObserver(true);
+            String instance = "instance-report";
+            StreamObserver<Wire.ClientReport> upstream = openWatch(distribution, instance, "127.0.0.1", observer);
+            subscribe(upstream, instance, "report");
+            waitUntil(() -> observer.sent.size() == 1);
+            waitUntil(() -> db.queryForObject("SELECT COUNT(*) FROM instance_report WHERE instance=?",
+                    Integer.class, instance) == 1);
+
+            renameTable(db, "instance_report", "instance_report_offline");
+            double persistFailures = registry.get("kaer.instance.reports.persist.failures").counter().count();
+            // 新序号驱动一次持久化；数据库故障只能记录失败，不能误杀在线分发连接。
+            report(upstream, instance, 2, "report", 1);
+            waitUntil(() -> registry.get("kaer.instance.reports.persist.failures").counter().count()
+                    >= persistFailures + 1.0);
+            assertEquals(1.0, registry.get("kaer.distribution.active.watches").gauge().value(), 0.0);
+            assertTrue(observer.error.get() == null);
+            assertEquals(1, observer.sent.size());
+
+            renameTable(db, "instance_report_offline", "instance_report");
+            report(upstream, instance, 3, "report", 2);
+            waitUntil(() -> db.queryForObject(
+                    "SELECT seq FROM instance_report WHERE instance=? AND name='report'",
+                    Long.class, instance) == 3L);
+            assertEquals(persistFailures + 1.0,
+                    registry.get("kaer.instance.reports.persist.failures").counter().count(), 0.0);
+            assertEquals(Long.valueOf(2L), db.queryForObject(
+                    "SELECT applied FROM instance_report WHERE instance=? AND name='report'",
+                    Long.class, instance));
+        }
+    }
+
+    /** 轮询等待条件成立，统一使用五秒上限避免故障测试永久挂起。 */
+    private static void waitUntil(BooleanSupplier condition) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!condition.getAsBoolean() && System.nanoTime() < deadline) Thread.sleep(10);
+        assertTrue("condition not met before timeout", condition.getAsBoolean());
+    }
+}
