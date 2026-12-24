@@ -109,6 +109,10 @@ public class KaerMetrics {
     private final Counter snapshotCacheEvictions;
     /** 单条正文超过缓存字节上限而跳过缓存的次数。 */
     private final Counter snapshotCacheSkips;
+    /** 对 GetSnapshot 响应启用 Gzip 压缩的次数。 */
+    private final Counter snapshotCompressions;
+    /** GetSnapshot 响应未启用 Gzip 压缩的次数（正文低于阈值、开关关闭或客户端不支持 Gzip）。 */
+    private final Counter snapshotCompressionBypasses;
     /** 被拒绝的实例报告数（格式错误或持久化失败）。 */
     private final Counter reportRejected;
     /** 异步报告持久化队列已满导致暂时无法调度的次数。 */
@@ -194,6 +198,8 @@ public class KaerMetrics {
         snapshotCacheLoadFailures = counter(registry, "kaer.distribution.snapshot.cache.load.failures", "快照正文缓存数据库加载失败次数");
         snapshotCacheEvictions = counter(registry, "kaer.distribution.snapshot.cache.evictions", "快照正文缓存淘汰条目数");
         snapshotCacheSkips = counter(registry, "kaer.distribution.snapshot.cache.skipped", "单条正文超出缓存上限而跳过的次数");
+        snapshotCompressions = counter(registry, "kaer.distribution.snapshot.compression.used", "GetSnapshot 响应启用 Gzip 压缩的次数");
+        snapshotCompressionBypasses = counter(registry, "kaer.distribution.snapshot.compression.bypassed", "GetSnapshot 响应未启用压缩的次数");
         reportRejected = counter(registry, "kaer.instance.reports.rejected", "被拒绝的实例报告数");
         reportQueueRejected = counter(registry, "kaer.instance.reports.queue.rejected", "异步报告队列满导致无法调度的次数");
         reportCoalesced = counter(registry, "kaer.instance.reports.coalesced", "异步持久化前被新报告覆盖合并的次数");
@@ -347,6 +353,10 @@ public class KaerMetrics {
     }
     /** 通知目标已过期，拒绝按旧目标拉取。 */
     public void snapshotTargetMismatch() { snapshotTargetMismatches.increment(); }
+    /** GetSnapshot 响应已请求启用 Gzip 压缩，gRPC 会按客户端声明的编码能力实际决定是否压缩。 */
+    public void snapshotCompressed() { snapshotCompressions.increment(); }
+    /** GetSnapshot 响应保持未压缩，用于观察压缩阈值和客户端兼容性分布。 */
+    public void snapshotCompressionBypassed() { snapshotCompressionBypasses.increment(); }
 
     /** 快照正文缓存命中。 */
     public void snapshotCacheHit() { snapshotCacheHits.increment(); }
