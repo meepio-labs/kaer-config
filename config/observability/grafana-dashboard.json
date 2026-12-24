@@ -1237,6 +1237,80 @@
           "legendFormat": "{{job}} {{instance}}"
         }
       ]
+    },
+    {
+      "id": 90,
+      "type": "timeseries",
+      "title": "跨节点事件同步",
+      "description": "可选事件同步的发布、投递、失败、丢弃、接收与本地唤醒速率；功能默认关闭。",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 67
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(kaer_distribution_event_sync_published_total[1m])",
+          "legendFormat": "published {{instance}}"
+        },
+        {
+          "refId": "B",
+          "expr": "rate(kaer_distribution_event_sync_delivered_total[1m])",
+          "legendFormat": "delivered {{instance}}"
+        },
+        {
+          "refId": "C",
+          "expr": "rate(kaer_distribution_event_sync_failed_total[1m])",
+          "legendFormat": "failed {{instance}}"
+        },
+        {
+          "refId": "D",
+          "expr": "rate(kaer_distribution_event_sync_dropped_total[1m])",
+          "legendFormat": "dropped {{instance}}"
+        },
+        {
+          "refId": "E",
+          "expr": "rate(kaer_distribution_event_sync_received_total[1m])",
+          "legendFormat": "received {{instance}}"
+        },
+        {
+          "refId": "F",
+          "expr": "rate(kaer_distribution_event_sync_applied_total[1m])",
+          "legendFormat": "applied {{instance}}"
+        }
+      ]
     }
   ],
   "refresh": "30s",

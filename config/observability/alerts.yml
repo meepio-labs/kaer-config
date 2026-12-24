@@ -96,6 +96,24 @@ groups:
           summary: "Kaer 快照拉取失败偏多"
           description: "{{ $labels.instance }} 近期 GetSnapshot 失败次数偏高，请检查数据库、快照正文与目标计划一致性。"
 
+      - alert: KaerDistributionEventSyncFailures
+        expr: increase(kaer_distribution_event_sync_failed_total[5m]) > 5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 跨节点事件同步投递失败"
+          description: "{{ $labels.instance }} 近期向其它分发节点推送变更事件失败；事件只用于提前唤醒，正确性仍由数据库增量轮询和全量核对兜底，请检查对端地址、令牌与网络。"
+
+      - alert: KaerDistributionEventSyncDropped
+        expr: increase(kaer_distribution_event_sync_dropped_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kaer 跨节点事件同步队列丢弃事件"
+          description: "{{ $labels.instance }} 跨节点事件投递队列已满或正在停机，事件被丢弃后会退回数据库轮询节奏；请评估事件同步线程数、队列容量与对端响应延迟。"
+
   - name: kaer-instance-reports
     rules:
       - alert: KaerInstanceReportPersistFailures

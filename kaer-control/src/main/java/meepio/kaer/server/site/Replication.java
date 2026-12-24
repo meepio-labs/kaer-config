@@ -1,6 +1,7 @@
 package meepio.kaer.server.site;
 
 import meepio.kaer.server.auth.Access;
+import meepio.kaer.server.event.DistributionEventSync;
 import meepio.kaer.server.observability.KaerMetrics;
 import meepio.kaer.server.release.ReleaseCommand;
 import meepio.kaer.server.release.ReleaseService;
@@ -37,6 +38,8 @@ public class Replication {
     private final ObjectMapper json;
     /** 记录复制落后量、重放事件、回执发送和确认数量。 */
     private final KaerMetrics metrics;
+    /** 事务提交后广播分发事件，提前唤醒本机与其它分发节点上的订阅。 */
+    private final DistributionEventSync events;
     /** 有连接与读取超时的上游 HTTP 客户端。 */
     private final RestTemplate http;
     /** 串行执行本机复制轮询。 */
@@ -51,11 +54,12 @@ public class Replication {
     @Value("${kaer.replica.required-id:}") String requiredReplicaId;
     /** 配置跨机房请求超时并接入本地重放组件。 */
     public Replication(Access access,ReleaseService releaseService, ReleaseMapper releases, ObjectMapper json,
-                       SiteControl sites, KaerMetrics metrics) {
+                       SiteControl sites, KaerMetrics metrics, DistributionEventSync events) {
         this.sites=sites;
         this.releases = releases;
         this.access=access; this.releaseService=releaseService; this.json=json;
         this.metrics=metrics;
+        this.events=events;
         SimpleClientHttpRequestFactory factory=new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(2500); factory.setReadTimeout(5000);
         http=new RestTemplate(factory);
@@ -112,6 +116,7 @@ public class Replication {
         releases.confirm(scope,receipt.dataSetId,receipt.revision,receipt.proof,receipt.replica);
         // 待确认交付转为可见后目标版本会变化，追加游标通知本机所有订阅连接。
         releases.appendChange(scope,receipt.dataSetId,receipt.revision);
+        events.publishAfterCommit(scope, receipt.dataSetId, receipt.revision);
         metrics.replicationReceiptConfirmed();
     }
 

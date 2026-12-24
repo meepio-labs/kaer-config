@@ -1,6 +1,7 @@
 package meepio.kaer.server.site;
 
 import meepio.kaer.server.site.Replication;
+import meepio.kaer.server.event.DistributionEventSync;
 import meepio.kaer.storage.mapper.ReleaseMapper;
 import meepio.kaer.storage.mapper.SiteRoleMapper;
 import meepio.kaer.storage.model.SiteRole;
@@ -24,12 +25,14 @@ public class SiteControl {
     private final SiteRoleMapper roles;
     private final ReleaseMapper releases;
     private final ObjectMapper json;
+    private final DistributionEventSync events;
     private final String upstream, replicaScope, managedScope, permitPath;
 
     SiteControl(SiteRoleMapper roles, ReleaseMapper releases, ObjectMapper json,
+            DistributionEventSync events,
             @Value("${kaer.replica.upstream:}") String upstream, @Value("${kaer.replica.scope:}") String replicaScope,
             @Value("${kaer.failover.scope:}") String managedScope, @Value("${kaer.failover.permit-file:}") String permitPath) {
-        this.roles=roles; this.releases=releases; this.json=json; this.upstream=upstream;
+        this.roles=roles; this.releases=releases; this.json=json; this.events=events; this.upstream=upstream;
         this.replicaScope=replicaScope; this.managedScope=managedScope; this.permitPath=permitPath;
     }
 
@@ -155,6 +158,7 @@ public class SiteControl {
         roles.transition(row);
         // 站点角色或代次变化会改变发给客户端的目标 generation，通知本机所有在线连接重新计算。
         releases.appendChange(scope,"*",row.generation);
+        events.publishAfterCommit(scope, "*", row.generation);
         Map<String,Object> event=new LinkedHashMap<>();
         event.put("before",current); event.put("after",row.role); event.put("generation",row.generation);
         event.put("reference",row.reference); event.put("actor",actor); event.put("at",row.changedAt);
