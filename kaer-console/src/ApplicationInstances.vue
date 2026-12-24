@@ -1,6 +1,6 @@
 <script setup>
 import {ref, onMounted, onUnmounted} from 'vue'
-const props=defineProps({request:Function, dataSetId:{type:String,required:true}})
+const props=defineProps({request:Function, dataSetId:{type:String,required:true}, revoked:{type:Boolean,default:false}})
 const endpoint='data-sets/'+encodeURIComponent(props.dataSetId)+'/subscription-instances'
 const page=ref(1), rows=ref([]), error=ref('')
 const total=ref(0), pages=ref(1), targetPage=ref(1)
@@ -53,22 +53,24 @@ const sessionDialog=ref(null), sessionIp=ref(''), sessionPage=ref(1), sessionRow
 const sessionLoading=ref(false), sessionError=ref(''), moreSessions=ref(false)
 let sessionGeneration=0
 
-function version(value) {
+function version(value, revoked = false) {
   if (value==null) return '暂无回报'
-  return value===0 ? '尚无版本' : 'V'+value
+  if (value===0) return revoked ? '已撤销' : '尚无版本'
+  return 'V'+value
 }
-const loadStates={WAITING:'等待加载', TIMED_OUT:'加载超时', FAILED:'加载失败', CACHED:'缓存恢复', LOADED:'在线加载'}
+const loadStates={WAITING:'等待加载', TIMED_OUT:'加载超时', FAILED:'加载失败', CACHED:'缓存恢复', LOADED:'在线加载', REVOKED:'已撤销'}
 function notificationLabel(row) {
   if (row.NOTIFY_FAILED_VERSION || row.NOTIFY_ERROR) return '通知失败'
   if (row.NOTIFICATION_PENDING == null) return '未上报队列状态'
   if (row.NOTIFICATION_PENDING) return '通知处理中'
+  if (row.LOAD_STATE==='REVOKED') return row.NOTIFIED === row.APPLIED ? '通知完成' : '等待通知确认'
   if (!row.APPLIED) return '等待安装'
   return row.NOTIFIED === row.APPLIED ? '通知完成' : '等待通知确认'
 }
 function versionSummary(row) {
-  if (row.STATUS==='OFFLINE') return '最后上报：'+version(row.LAST_APPLIED)
+  if (row.STATUS==='OFFLINE') return '最后上报：'+version(row.LAST_APPLIED, props.revoked)
   if (row.MIN_APPLIED==null) return '暂无活跃回报'
-  return row.MIN_APPLIED===row.MAX_APPLIED ? version(row.MIN_APPLIED) : '版本不一致'
+  return row.MIN_APPLIED===row.MAX_APPLIED ? version(row.MIN_APPLIED, props.revoked) : '版本不一致'
 }
 async function readSessions(pageNumber) {
   const id=++sessionGeneration
@@ -158,9 +160,9 @@ function showLogs(ip) {
       <thead><tr><th>实例标识</th><th>启动会话</th><th>状态</th><th>已拉取</th><th>已安装</th><th>加载状态</th><th>已通知</th><th>通知状态</th><th>加载错误</th><th>最后上报</th></tr></thead>
       <tbody><tr v-for="s in sessionRows" :key="JSON.stringify([s.INSTANCE,s.BOOT])">
         <td>{{s.INSTANCE}}</td><td><code>{{s.BOOT}}</code></td><td><span class="status-badge" :class="s.STATUS.toLowerCase()">{{statuses[s.STATUS]}}</span></td>
-        <td>{{version(s.FETCHED)}}</td><td>{{version(s.APPLIED)}}</td>
+        <td>{{s.LOAD_STATE==='REVOKED' && !s.FETCHED ? '不适用' : version(s.FETCHED, s.LOAD_STATE==='REVOKED')}}</td><td>{{version(s.APPLIED, s.LOAD_STATE==='REVOKED')}}</td>
         <td>{{loadStates[s.LOAD_STATE] || s.LOAD_STATE || '未上报'}}</td>
-        <td>{{s.LOAD_STATE ? version(s.NOTIFIED) : '未上报'}}</td>
+        <td>{{s.LOAD_STATE ? version(s.NOTIFIED, s.LOAD_STATE==='REVOKED') : '未上报'}}</td>
         <td><span class="status-badge" :class="{offline:s.NOTIFY_FAILED_VERSION || s.NOTIFY_ERROR, pending:s.NOTIFICATION_PENDING && !s.NOTIFY_FAILED_VERSION && !s.NOTIFY_ERROR}">{{notificationLabel(s)}}</span>
           <small v-if="s.NOTIFY_FAILED_VERSION || s.NOTIFY_ERROR" class="notify-error">{{version(s.NOTIFY_FAILED_VERSION)}} {{s.NOTIFY_ERROR}}</small></td>
         <td>{{s.ERROR || '—'}}</td><td>{{s.SEEN}}</td>

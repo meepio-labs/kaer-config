@@ -114,6 +114,8 @@ public class KaerMetrics {
     private final Counter snapshotFetchFailures;
     /** GetSnapshot 时发现目标计划已变化、拒绝旧目标的次数。 */
     private final Counter snapshotTargetMismatches;
+    /** 客户端对已撤销配置集发起 GetSnapshot 的次数；该请求按协议不返回正文。 */
+    private final Counter snapshotRevokedRequests;
     /** 快照正文缓存命中次数。 */
     private final Counter snapshotCacheHits;
     /** 快照正文缓存未命中次数。 */
@@ -215,6 +217,7 @@ public class KaerMetrics {
         snapshotFetches = counter(registry, "kaer.distribution.snapshot.fetches", "GetSnapshot 请求总数");
         snapshotFetchFailures = counter(registry, "kaer.distribution.snapshot.fetch.failures", "GetSnapshot 失败总数");
         snapshotTargetMismatches = counter(registry, "kaer.distribution.snapshot.target.mismatches", "GetSnapshot 目标不一致拒绝次数");
+        snapshotRevokedRequests = counter(registry, "kaer.distribution.snapshot.revoked", "GetSnapshot 命中已撤销配置集的次数");
         snapshotCacheHits = counter(registry, "kaer.distribution.snapshot.cache.hits", "快照正文缓存命中次数");
         snapshotCacheMisses = counter(registry, "kaer.distribution.snapshot.cache.misses", "快照正文缓存未命中次数");
         snapshotCacheJoined = counter(registry, "kaer.distribution.snapshot.cache.joined", "快照正文 single-flight 合并等待次数");
@@ -393,6 +396,8 @@ public class KaerMetrics {
     }
     /** 通知目标已过期，拒绝按旧目标拉取。 */
     public void snapshotTargetMismatch() { snapshotTargetMismatches.increment(); }
+    /** 客户端请求已撤销配置集的正文，服务端以 FAILED_PRECONDITION 拒绝。 */
+    public void snapshotRevoked() { snapshotRevokedRequests.increment(); }
     /** GetSnapshot 响应已请求启用 Gzip 压缩，gRPC 会按客户端声明的编码能力实际决定是否压缩。 */
     public void snapshotCompressed() { snapshotCompressions.increment(); }
     /** GetSnapshot 响应保持未压缩，用于观察压缩阈值和客户端兼容性分布。 */

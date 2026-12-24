@@ -59,7 +59,8 @@ public class SnapshotService {
         int bucket = TargetPlan.bucket(scope, dataSetId, instance);
         TargetRow target = releases.target(scope, dataSetId, bucket, ip);
         return target == null ? null : Wire.Target.newBuilder().setDataSetId(dataSetId)
-                .setGeneration(target.generation).setRevision(target.revision).setVersion(target.version).setSha256(target.digest).build();
+                .setGeneration(target.generation).setRevision(target.revision).setVersion(target.version)
+                .setSha256(target.digest == null ? "" : target.digest).setRevoked(target.revoked).build();
     }
 
 }

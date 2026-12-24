@@ -48,6 +48,8 @@ public class DraftService {
         sites.requireWriter(scope);
         RequestValidation.name(dataSetId);
         if ("publish".equals(command.action)) ConfigField.encode(command, json);
+        // 撤销命令在进入审批前就拒绝夹带发布正文或灰度参数，避免到批准执行时才发现非法草稿。
+        if ("revoke".equals(command.action)) ReleaseService.validateRevokeCommand(command);
         releaseService.requireOnlineIps(scope,dataSetId,command.grayIps);
         if (command.editIds!=null) {
             meepio.kaer.storage.model.ReleasePlan plan=releases.lockPlan(scope,dataSetId);

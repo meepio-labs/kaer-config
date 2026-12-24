@@ -344,6 +344,16 @@ public class Distribution implements ServerInterceptor {
                 out.onError(Status.FAILED_PRECONDITION.asRuntimeException());
                 return;
             }
+            // 撤销目标只下发空快照语义，不存在可拉取的正文；即使目标完全匹配也拒绝拉取。
+            if (Targets.isRevoked(current)) {
+                // 撤销是正常业务状态，单独计数，避免污染目标不一致告警。
+                metrics.snapshotRevoked();
+                metrics.snapshotFetchFailed(System.nanoTime() - started);
+                failureRecorded = true;
+                out.onError(Status.FAILED_PRECONDITION.withDescription("configuration set revoked")
+                        .asRuntimeException());
+                return;
+            }
             byte[] content = snapshots.content(scope, current.getDataSetId(), current.getVersion());
             // 仅对超过阈值且客户端支持 gzip 的响应请求压缩，旧客户端或小正文保持 identity 编码。
             boolean compress = compressionEnabled && content.length >= compressionMinBytes

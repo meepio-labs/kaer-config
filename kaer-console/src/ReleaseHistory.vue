@@ -34,7 +34,7 @@ watch(() => props.revision, () => goTo(1), {immediate:true})
   <p v-if="error" role="alert">{{error}} <button @click="goTo(1)">重试</button></p>
   <p v-else-if="loading" class="empty">正在加载发布记录…</p>
   <div v-else-if="rows.length" class="scroll"><table><thead><tr><th v-for="[key,label] in historyColumns" :key="key">{{label}}</th></tr></thead>
-                <tbody><tr v-for="row in rows" :key="row.REVISION"><td v-for="[key] in historyColumns" :key="key">{{key==='DURABILITY' ? durability[row[key]] : row[key] ?? '—'}}</td></tr></tbody>
+                <tbody><tr v-for="row in rows" :key="row.REVISION"><td v-for="[key] in historyColumns" :key="key">{{key==='DURABILITY' ? durability[row[key]] : key==='VERSION' && row.ACTION==='revoke' ? '已撤销' : row[key] ?? '—'}}</td></tr></tbody>
               </table></div>
   <p v-else class="empty">暂无发布记录</p>
   <form v-if="total>0 && !error && !loading" class="instance-pagination" aria-label="发布记录分页" @submit.prevent="goTo(targetPage)">

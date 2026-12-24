@@ -2,7 +2,7 @@
 CREATE TABLE IF NOT EXISTS config_set (
  scope VARCHAR(256) NOT NULL, name VARCHAR(128) NOT NULL,
  latest BIGINT NOT NULL, stable BIGINT NOT NULL, candidate BIGINT NOT NULL,
- revision BIGINT NOT NULL, percentage INT NOT NULL, paused BOOLEAN NOT NULL,
+ revision BIGINT NOT NULL, percentage INT NOT NULL, paused BOOLEAN NOT NULL, revoked BOOLEAN NOT NULL DEFAULT FALSE,
  PRIMARY KEY(scope,name)
 );
 -- 不可变全量快照，主键隔离不同范围和配置集的同名内容版本。
@@ -133,7 +133,7 @@ CREATE TABLE IF NOT EXISTS site_role_event (
 CREATE TABLE IF NOT EXISTS delivery_plan (
  scope VARCHAR(256) NOT NULL, name VARCHAR(128) NOT NULL, revision BIGINT NOT NULL,
  stable BIGINT NOT NULL, candidate BIGINT NOT NULL, percentage INT NOT NULL,
- durability VARCHAR(16) NOT NULL, proof CHAR(64) NOT NULL, replica_id VARCHAR(36),
+ durability VARCHAR(16) NOT NULL, proof CHAR(64) NOT NULL, replica_id VARCHAR(36), revoked BOOLEAN NOT NULL DEFAULT FALSE,
  PRIMARY KEY(scope,name,revision)
 );
 CREATE TABLE IF NOT EXISTS delivery_ip (

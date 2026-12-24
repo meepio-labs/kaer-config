@@ -16,6 +16,18 @@ public class TargetsTest {
                 .build();
     }
 
+    /** 构造配置集撤销墓碑目标，固定无内容版本和空摘要。 */
+    private static Wire.Target revoked(String dataSetId, long generation, long revision) {
+        return Wire.Target.newBuilder()
+                .setDataSetId(dataSetId)
+                .setGeneration(generation)
+                .setRevision(revision)
+                .setVersion(0)
+                .setSha256("")
+                .setRevoked(true)
+                .build();
+    }
+
     /** 仅计划修订号变化不代表需要重新下发或拉取配置。 */
     @Test public void deliveryIdentityIgnoresRevision() {
         Wire.Target before = target("orders", 1, 5, 10, "digest-a");
@@ -44,5 +56,29 @@ public class TargetsTest {
         assertFalse(Targets.sameContent(installed, target("orders", 1, 5, 10, "digest-b")));
         assertFalse(Targets.sameContent(target("orders", 1, 5, 10, ""), same));
         assertFalse(Targets.sameContent(null, same));
+    }
+
+    /** 撤销目标与普通目标、不同修订号的撤销目标都必须视为不同投递。 */
+    @Test public void revokedTargetDeliveryUsesRevisionAsIdentity() {
+        Wire.Target normal = target("orders", 1, 5, 10, "digest-a");
+        Wire.Target first = revoked("orders", 1, 6);
+        Wire.Target second = revoked("orders", 1, 7);
+        assertTrue(Targets.isRevoked(first));
+        assertFalse(Targets.isRevoked(normal));
+        assertFalse(Targets.isRevoked(null));
+        assertTrue(Targets.sameDelivery(first, revoked("orders", 1, 6)));
+        assertFalse(Targets.sameDelivery(first, second));
+        assertFalse(Targets.sameDelivery(normal, first));
+        assertFalse(Targets.sameDelivery(first, normal));
+        assertFalse(Targets.sameDelivery(first, revoked("orders", 2, 6)));
+    }
+
+    /** 撤销目标不携带可复用正文，即使两个目标的摘要都为空也不能视为相同内容。 */
+    @Test public void revokedTargetsNeverShareSnapshotContent() {
+        Wire.Target first = revoked("orders", 1, 6);
+        Wire.Target second = revoked("orders", 1, 6);
+        assertFalse(Targets.sameContent(first, second));
+        assertFalse(Targets.sameContent(first, target("orders", 1, 6, 0, "")));
+        assertFalse(Targets.sameContent(target("orders", 1, 6, 0, ""), first));
     }
 }

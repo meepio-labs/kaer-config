@@ -12,6 +12,8 @@ import meepio.kaer.protocol.Rpc;
 import meepio.kaer.protocol.Wire;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -202,6 +204,189 @@ public class KaerClientFetchTest {
         }
     }
 
+    /**
+     * 验证撤销目标直接安装空快照而不发起正文拉取，并向监听器投递旧键删除；
+     * 后续恢复发布重新拉取正文并重新触发新增事件。
+     */
+    @Test public void revocationClearsSnapshotWithoutFetchAndRestoresWithNewKeys() throws Exception {
+        AtomicReference<StreamObserver<Wire.Target>> downstream = new AtomicReference<>();
+        AtomicInteger fetchCalls = new AtomicInteger();
+        Server server = ServerBuilder.forPort(0)
+                .addService(ServerServiceDefinition.builder(Rpc.SERVICE)
+                        .addMethod(Rpc.WATCH, ServerCalls.asyncBidiStreamingCall(out -> {
+                            downstream.set(out);
+                            return new StreamObserver<Wire.ClientReport>() {
+                                private boolean sent;
+                                @Override public void onNext(Wire.ClientReport report) {
+                                    if (sent) return;
+                                    sent = true;
+                                    out.onNext(target("order", 1, "source=order"));
+                                }
+                                @Override public void onError(Throwable failure) { }
+                                @Override public void onCompleted() { out.onCompleted(); }
+                            };
+                        }))
+                        .addMethod(Rpc.FETCH, ServerCalls.asyncUnaryCall((Wire.Target request, StreamObserver<Wire.Snapshot> out) -> {
+                            fetchCalls.incrementAndGet();
+                            String content = request.getVersion() == 3 ? "source=restored" : "source=order";
+                            out.onNext(snapshot(request, content));
+                            out.onCompleted();
+                        })).build())
+                .build().start();
+        try (KaerClient client = new KaerClient(new DirectEndpoints("127.0.0.1:" + server.getPort()),
+                "test", "revocation", false, cache.getRoot().toPath())) {
+            AtomicReference<String> effective = new AtomicReference<>();
+            client.subscribe("order", values -> effective.set(values.get("source")));
+            KaerConfig order = client.getConfig("order");
+            List<String> changes = new CopyOnWriteArrayList<>();
+            order.onChange("source", change -> changes.add(change.type + ":" + change.previous + "->" + change.current));
+            client.start(5000, 0);
+            waitUntil(() -> "order".equals(effective.get()) && changes.contains("ADDED:null->order"));
+
+            // 撤销目标不带正文摘要，客户端必须安装空视图并直接记录撤销状态。
+            changes.clear();
+            StreamObserver<Wire.Target> stream = downstream.get();
+            assertNotNull(stream);
+            stream.onNext(revokedTarget("order", 1, 2));
+            waitUntil(() -> {
+                ConfigHealth health = order.health();
+                return health.isRevoked() && health.loadState == ConfigHealth.LoadState.REVOKED
+                        && health.notifiedRevoked && !health.notificationPending;
+            });
+            assertEquals(1, fetchCalls.get());
+            assertTrue(order.snapshot().isEmpty());
+            assertEquals("fallback", order.getString("source", "fallback"));
+            assertFalse(order.find("source").isPresent());
+            assertThrows(IllegalStateException.class, () -> order.getRequired("source"));
+            assertTrue(changes.contains("DELETED:order->null"));
+            assertTrue(order.health().installed);
+            assertFalse(order.health().hasSnapshot());
+
+            // 重新发布产生更晚的新目标，客户端按正常拉取路径恢复并重新触发键新增事件。
+            stream.onNext(target("order", 3, "source=restored"));
+            waitUntil(() -> "restored".equals(order.getString("source", null))
+                    && changes.contains("ADDED:null->restored")
+                    && order.health().loadState == ConfigHealth.LoadState.LOADED
+                    && order.health().hasSnapshot() && !order.isRevoked());
+            assertEquals(2, fetchCalls.get());
+            assertEquals("restored", order.getRequired("source"));
+        } finally {
+            server.shutdownNow();
+        }
+    }
+
+    /** 撤销通知失败时保留空快照与撤销状态，手动重试只重放失败的监听器并恢复健康。 */
+    @Test public void revocationNotificationFailureCanBeRetried() throws Exception {
+        AtomicReference<StreamObserver<Wire.Target>> downstream = new AtomicReference<>();
+        Server server = ServerBuilder.forPort(0)
+                .addService(ServerServiceDefinition.builder(Rpc.SERVICE)
+                        .addMethod(Rpc.WATCH, ServerCalls.asyncBidiStreamingCall(out -> {
+                            downstream.set(out);
+                            return new StreamObserver<Wire.ClientReport>() {
+                                private boolean sent;
+                                @Override public void onNext(Wire.ClientReport report) {
+                                    if (sent) return;
+                                    sent = true;
+                                    out.onNext(target("order", 1, "source=order"));
+                                }
+                                @Override public void onError(Throwable failure) { }
+                                @Override public void onCompleted() { out.onCompleted(); }
+                            };
+                        }))
+                        .addMethod(Rpc.FETCH, ServerCalls.asyncUnaryCall((Wire.Target request, StreamObserver<Wire.Snapshot> out) -> {
+                            out.onNext(snapshot(request, "source=order"));
+                            out.onCompleted();
+                        })).build())
+                .build().start();
+        try (KaerClient client = new KaerClient(new DirectEndpoints("127.0.0.1:" + server.getPort()),
+                "test", "revocation-retry", false, cache.getRoot().toPath())) {
+            client.subscribe("order");
+            KaerConfig order = client.getConfig("order");
+            AtomicBoolean failing = new AtomicBoolean(true);
+            AtomicInteger deletes = new AtomicInteger();
+            AtomicBoolean baseline = new AtomicBoolean();
+            order.onChange("source", change -> {
+                if (change.type == KeyChanges.Type.ADDED) {
+                    baseline.set(true);
+                    return;
+                }
+                deletes.incrementAndGet();
+                if (failing.get()) throw new IllegalStateException("retry deletion");
+            });
+            client.start(5000, 0);
+            waitUntil(baseline::get);
+            downstream.get().onNext(revokedTarget("order", 1, 2));
+            waitUntil(() -> {
+                ConfigHealth health = order.health();
+                return health.loadState == ConfigHealth.LoadState.REVOKED
+                        && "IllegalStateException".equals(health.notifyError)
+                        && health.notificationFailures == 1 && !health.notifiedRevoked;
+            });
+            assertFalse(order.health().isHealthy());
+            assertTrue(order.snapshot().isEmpty());
+            assertTrue(deletes.get() == 1);
+
+            failing.set(false);
+            order.retryNotifications();
+            waitUntil(() -> order.health().notifiedRevoked && order.health().notifyError.isEmpty()
+                    && !order.health().notificationPending && order.health().isHealthy());
+            assertEquals(2, deletes.get());
+            assertTrue(order.isRevoked());
+        } finally {
+            server.shutdownNow();
+        }
+    }
+
+    /** 撤销墓碑落盘后，即使进程离线重启也不能从旧缓存恢复已撤销配置。 */
+    @Test public void offlineRestartCannotRestoreRevokedSnapshot() throws Exception {
+        AtomicReference<StreamObserver<Wire.Target>> downstream = new AtomicReference<>();
+        Server server = ServerBuilder.forPort(0)
+                .addService(ServerServiceDefinition.builder(Rpc.SERVICE)
+                        .addMethod(Rpc.WATCH, ServerCalls.asyncBidiStreamingCall(out -> {
+                            downstream.set(out);
+                            return new StreamObserver<Wire.ClientReport>() {
+                                private boolean sent;
+                                @Override public void onNext(Wire.ClientReport report) {
+                                    if (sent) return;
+                                    sent = true;
+                                    out.onNext(target("order", 1, "source=order"));
+                                }
+                                @Override public void onError(Throwable failure) { }
+                                @Override public void onCompleted() { out.onCompleted(); }
+                            };
+                        }))
+                        .addMethod(Rpc.FETCH, ServerCalls.asyncUnaryCall((Wire.Target request, StreamObserver<Wire.Snapshot> out) -> {
+                            out.onNext(snapshot(request, "source=order"));
+                            out.onCompleted();
+                        })).build())
+                .build().start();
+        String endpoint = "127.0.0.1:" + server.getPort();
+        try {
+            try (KaerClient online = new KaerClient(new DirectEndpoints(endpoint),
+                    "test", "revocation-offline", false, cache.getRoot().toPath())) {
+                online.subscribe("order");
+                online.start(5000, 0);
+                assertEquals("order", online.getConfig("order").getRequired("source"));
+                downstream.get().onNext(revokedTarget("order", 1, 2));
+                waitUntil(() -> online.getConfig("order").health().notifiedRevoked);
+            }
+            server.shutdownNow();
+
+            try (KaerClient offline = new KaerClient(new DirectEndpoints("127.0.0.1:1"),
+                    "test", "revocation-offline", false, cache.getRoot().toPath())) {
+                offline.subscribe("order");
+                assertThrows(Exception.class, () -> offline.start(500, 60_000));
+                assertNull(offline.current("order"));
+                ConfigHealth health = offline.getConfig("order").health();
+                assertEquals(ConfigHealth.LoadState.FAILED, health.loadState);
+                assertEquals("CACHE_REVOKED", health.lastError);
+                assertFalse(health.hasSnapshot());
+            }
+        } finally {
+            server.shutdownNow();
+        }
+    }
+
     private static String contentFor(Wire.Target target) {
         if ("healthy".equals(target.getDataSetId())) {
             return target.getVersion() == 2 ? "source=healthy2" : "source=healthy1";
@@ -213,6 +398,12 @@ public class KaerClientFetchTest {
         return Wire.Target.newBuilder().setDataSetId(dataSetId).setGeneration(1)
                 .setRevision(version).setVersion(version)
                 .setSha256(Rpc.digest(ByteString.copyFromUtf8(content).toByteArray())).build();
+    }
+
+    /** 构造撤销墓碑目标，固定版本 0 与空摘要，仅用修订号区分投递。 */
+    private static Wire.Target revokedTarget(String dataSetId, long generation, long revision) {
+        return Wire.Target.newBuilder().setDataSetId(dataSetId).setGeneration(generation)
+                .setRevision(revision).setVersion(0).setSha256("").setRevoked(true).build();
     }
 
     private static Wire.Snapshot snapshot(Wire.Target target, String content) {

@@ -18,9 +18,12 @@ public final class Targets {
     public static boolean sameDelivery(Wire.Target left, Wire.Target right) {
         if (left == right) return true;
         if (left == null || right == null) return false;
-        return Objects.equals(left.getDataSetId(), right.getDataSetId())
-                && left.getGeneration() == right.getGeneration()
-                && left.getVersion() == right.getVersion()
+        if (!Objects.equals(left.getDataSetId(), right.getDataSetId())
+                || left.getGeneration() != right.getGeneration()
+                || left.getRevoked() != right.getRevoked()) return false;
+        // 撤销目标没有内容版本和摘要，修订号是唯一能区分不同墓碑投递的字段。
+        if (left.getRevoked()) return left.getRevision() == right.getRevision();
+        return left.getVersion() == right.getVersion()
                 && Objects.equals(left.getSha256(), right.getSha256());
     }
 
@@ -32,9 +35,16 @@ public final class Targets {
      */
     public static boolean sameContent(Wire.Target left, Wire.Target right) {
         if (left == null || right == null) return false;
+        // 撤销目标没有配置正文，不能因为摘要都为空或摘要相同而被当作可复用快照。
+        if (left.getRevoked() || right.getRevoked()) return false;
         if (!Objects.equals(left.getDataSetId(), right.getDataSetId())) return false;
         String digest = left.getSha256();
         return !digest.isEmpty() && digest.equals(right.getSha256());
+    }
+
+    /** 判断目标是否为配置集撤销墓碑。撤销后客户端不得再按该目标拉取正文。 */
+    public static boolean isRevoked(Wire.Target target) {
+        return target != null && target.getRevoked();
     }
 
     private Targets() {}

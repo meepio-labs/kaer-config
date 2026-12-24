@@ -4,7 +4,6 @@
 // Protobuf Java Version: 3.25.5
 package meepio.kaer.protocol;
 
-
 public final class Wire {
   private Wire() {}
   public static void registerAllExtensions(
@@ -176,17 +175,14 @@ public final class Wire {
     public static final com.google.protobuf.Descriptors.Descriptor
         getDescriptor() {
       return meepio.kaer.protocol.Wire.internal_static_kaer_v1_Subscription_descriptor;
-
     }
 
     @java.lang.Override
     protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
         internalGetFieldAccessorTable() {
       return meepio.kaer.protocol.Wire.internal_static_kaer_v1_Subscription_fieldAccessorTable
-
           .ensureFieldAccessorsInitialized(
               meepio.kaer.protocol.Wire.Subscription.class, meepio.kaer.protocol.Wire.Subscription.Builder.class);
-
     }
 
     private int bitField0_;
@@ -566,11 +562,9 @@ public final class Wire {
        return true;
       }
       if (!(obj instanceof meepio.kaer.protocol.Wire.Subscription)) {
-
         return super.equals(obj);
       }
       meepio.kaer.protocol.Wire.Subscription other = (meepio.kaer.protocol.Wire.Subscription) obj;
-
 
       if (!getDataSetId()
           .equals(other.getDataSetId())) return false;
@@ -645,51 +639,43 @@ public final class Wire {
     }
 
     public static meepio.kaer.protocol.Wire.Subscription parseFrom(
-
         java.nio.ByteBuffer data)
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data);
     }
     public static meepio.kaer.protocol.Wire.Subscription parseFrom(
-
         java.nio.ByteBuffer data,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data, extensionRegistry);
     }
     public static meepio.kaer.protocol.Wire.Subscription parseFrom(
-
         com.google.protobuf.ByteString data)
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data);
     }
     public static meepio.kaer.protocol.Wire.Subscription parseFrom(
-
         com.google.protobuf.ByteString data,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data, extensionRegistry);
     }
     public static meepio.kaer.protocol.Wire.Subscription parseFrom(byte[] data)
-
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data);
     }
     public static meepio.kaer.protocol.Wire.Subscription parseFrom(
-
         byte[] data,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data, extensionRegistry);
     }
     public static meepio.kaer.protocol.Wire.Subscription parseFrom(java.io.InputStream input)
-
         throws java.io.IOException {
       return com.google.protobuf.GeneratedMessageV3
           .parseWithIOException(PARSER, input);
     }
     public static meepio.kaer.protocol.Wire.Subscription parseFrom(
-
         java.io.InputStream input,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws java.io.IOException {
@@ -698,14 +684,12 @@ public final class Wire {
     }
 
     public static meepio.kaer.protocol.Wire.Subscription parseDelimitedFrom(java.io.InputStream input)
-
         throws java.io.IOException {
       return com.google.protobuf.GeneratedMessageV3
           .parseDelimitedWithIOException(PARSER, input);
     }
 
     public static meepio.kaer.protocol.Wire.Subscription parseDelimitedFrom(
-
         java.io.InputStream input,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws java.io.IOException {
@@ -713,14 +697,12 @@ public final class Wire {
           .parseDelimitedWithIOException(PARSER, input, extensionRegistry);
     }
     public static meepio.kaer.protocol.Wire.Subscription parseFrom(
-
         com.google.protobuf.CodedInputStream input)
         throws java.io.IOException {
       return com.google.protobuf.GeneratedMessageV3
           .parseWithIOException(PARSER, input);
     }
     public static meepio.kaer.protocol.Wire.Subscription parseFrom(
-
         com.google.protobuf.CodedInputStream input,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws java.io.IOException {
@@ -734,7 +716,6 @@ public final class Wire {
       return DEFAULT_INSTANCE.toBuilder();
     }
     public static Builder newBuilder(meepio.kaer.protocol.Wire.Subscription prototype) {
-
       return DEFAULT_INSTANCE.toBuilder().mergeFrom(prototype);
     }
     @java.lang.Override
@@ -760,25 +741,20 @@ public final class Wire {
         com.google.protobuf.GeneratedMessageV3.Builder<Builder> implements
         // @@protoc_insertion_point(builder_implements:kaer.v1.Subscription)
         meepio.kaer.protocol.Wire.SubscriptionOrBuilder {
-
       public static final com.google.protobuf.Descriptors.Descriptor
           getDescriptor() {
         return meepio.kaer.protocol.Wire.internal_static_kaer_v1_Subscription_descriptor;
-
       }
 
       @java.lang.Override
       protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
           internalGetFieldAccessorTable() {
         return meepio.kaer.protocol.Wire.internal_static_kaer_v1_Subscription_fieldAccessorTable
-
             .ensureFieldAccessorsInitialized(
                 meepio.kaer.protocol.Wire.Subscription.class, meepio.kaer.protocol.Wire.Subscription.Builder.class);
-
       }
 
       // Construct using meepio.kaer.protocol.Wire.Subscription.newBuilder()
-
       private Builder() {
 
       }
@@ -810,21 +786,16 @@ public final class Wire {
       public com.google.protobuf.Descriptors.Descriptor
           getDescriptorForType() {
         return meepio.kaer.protocol.Wire.internal_static_kaer_v1_Subscription_descriptor;
-
       }
 
       @java.lang.Override
       public meepio.kaer.protocol.Wire.Subscription getDefaultInstanceForType() {
-
         return meepio.kaer.protocol.Wire.Subscription.getDefaultInstance();
-
       }
 
       @java.lang.Override
       public meepio.kaer.protocol.Wire.Subscription build() {
-
         meepio.kaer.protocol.Wire.Subscription result = buildPartial();
-
         if (!result.isInitialized()) {
           throw newUninitializedMessageException(result);
         }
@@ -833,16 +804,13 @@ public final class Wire {
 
       @java.lang.Override
       public meepio.kaer.protocol.Wire.Subscription buildPartial() {
-
         meepio.kaer.protocol.Wire.Subscription result = new meepio.kaer.protocol.Wire.Subscription(this);
-
         if (bitField0_ != 0) { buildPartial0(result); }
         onBuilt();
         return result;
       }
 
       private void buildPartial0(meepio.kaer.protocol.Wire.Subscription result) {
-
         int from_bitField0_ = bitField0_;
         if (((from_bitField0_ & 0x00000001) != 0)) {
           result.dataSetId_ = dataSetId_;
@@ -917,9 +885,7 @@ public final class Wire {
       @java.lang.Override
       public Builder mergeFrom(com.google.protobuf.Message other) {
         if (other instanceof meepio.kaer.protocol.Wire.Subscription) {
-
           return mergeFrom((meepio.kaer.protocol.Wire.Subscription)other);
-
         } else {
           super.mergeFrom(other);
           return this;
@@ -927,9 +893,7 @@ public final class Wire {
       }
 
       public Builder mergeFrom(meepio.kaer.protocol.Wire.Subscription other) {
-
         if (other == meepio.kaer.protocol.Wire.Subscription.getDefaultInstance()) return this;
-
         if (!other.getDataSetId().isEmpty()) {
           dataSetId_ = other.dataSetId_;
           bitField0_ |= 0x00000001;
@@ -1678,14 +1642,11 @@ public final class Wire {
 
     // @@protoc_insertion_point(class_scope:kaer.v1.Subscription)
     private static final meepio.kaer.protocol.Wire.Subscription DEFAULT_INSTANCE;
-
     static {
       DEFAULT_INSTANCE = new meepio.kaer.protocol.Wire.Subscription();
-
     }
 
     public static meepio.kaer.protocol.Wire.Subscription getDefaultInstance() {
-
       return DEFAULT_INSTANCE;
     }
 
@@ -1722,7 +1683,6 @@ public final class Wire {
 
     @java.lang.Override
     public meepio.kaer.protocol.Wire.Subscription getDefaultInstanceForType() {
-
       return DEFAULT_INSTANCE;
     }
 
@@ -1779,8 +1739,7 @@ public final class Wire {
      *
      * <code>repeated .kaer.v1.Subscription subscriptions = 3;</code>
      */
-    java.util.List<meepio.kaer.protocol.Wire.Subscription>
-
+    java.util.List<meepio.kaer.protocol.Wire.Subscription> 
         getSubscriptionsList();
     /**
      * <pre>
@@ -1790,7 +1749,6 @@ public final class Wire {
      * <code>repeated .kaer.v1.Subscription subscriptions = 3;</code>
      */
     meepio.kaer.protocol.Wire.Subscription getSubscriptions(int index);
-
     /**
      * <pre>
      * 本流订阅的各配置集及其生效进度。
@@ -1806,8 +1764,7 @@ public final class Wire {
      *
      * <code>repeated .kaer.v1.Subscription subscriptions = 3;</code>
      */
-    java.util.List<? extends meepio.kaer.protocol.Wire.SubscriptionOrBuilder>
-
+    java.util.List<? extends meepio.kaer.protocol.Wire.SubscriptionOrBuilder> 
         getSubscriptionsOrBuilderList();
     /**
      * <pre>
@@ -1817,7 +1774,6 @@ public final class Wire {
      * <code>repeated .kaer.v1.Subscription subscriptions = 3;</code>
      */
     meepio.kaer.protocol.Wire.SubscriptionOrBuilder getSubscriptionsOrBuilder(
-
         int index);
 
     /**
@@ -1862,17 +1818,14 @@ public final class Wire {
     public static final com.google.protobuf.Descriptors.Descriptor
         getDescriptor() {
       return meepio.kaer.protocol.Wire.internal_static_kaer_v1_ClientReport_descriptor;
-
     }
 
     @java.lang.Override
     protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
         internalGetFieldAccessorTable() {
       return meepio.kaer.protocol.Wire.internal_static_kaer_v1_ClientReport_fieldAccessorTable
-
           .ensureFieldAccessorsInitialized(
               meepio.kaer.protocol.Wire.ClientReport.class, meepio.kaer.protocol.Wire.ClientReport.Builder.class);
-
     }
 
     public static final int INSTANCE_FIELD_NUMBER = 1;
@@ -1972,7 +1925,6 @@ public final class Wire {
     public static final int SUBSCRIPTIONS_FIELD_NUMBER = 3;
     @SuppressWarnings("serial")
     private java.util.List<meepio.kaer.protocol.Wire.Subscription> subscriptions_;
-
     /**
      * <pre>
      * 本流订阅的各配置集及其生效进度。
@@ -1982,7 +1934,6 @@ public final class Wire {
      */
     @java.lang.Override
     public java.util.List<meepio.kaer.protocol.Wire.Subscription> getSubscriptionsList() {
-
       return subscriptions_;
     }
     /**
@@ -1993,8 +1944,7 @@ public final class Wire {
      * <code>repeated .kaer.v1.Subscription subscriptions = 3;</code>
      */
     @java.lang.Override
-    public java.util.List<? extends meepio.kaer.protocol.Wire.SubscriptionOrBuilder>
-
+    public java.util.List<? extends meepio.kaer.protocol.Wire.SubscriptionOrBuilder> 
         getSubscriptionsOrBuilderList() {
       return subscriptions_;
     }
@@ -2018,7 +1968,6 @@ public final class Wire {
      */
     @java.lang.Override
     public meepio.kaer.protocol.Wire.Subscription getSubscriptions(int index) {
-
       return subscriptions_.get(index);
     }
     /**
@@ -2030,7 +1979,6 @@ public final class Wire {
      */
     @java.lang.Override
     public meepio.kaer.protocol.Wire.SubscriptionOrBuilder getSubscriptionsOrBuilder(
-
         int index) {
       return subscriptions_.get(index);
     }
@@ -2110,11 +2058,9 @@ public final class Wire {
        return true;
       }
       if (!(obj instanceof meepio.kaer.protocol.Wire.ClientReport)) {
-
         return super.equals(obj);
       }
       meepio.kaer.protocol.Wire.ClientReport other = (meepio.kaer.protocol.Wire.ClientReport) obj;
-
 
       if (!getInstance()
           .equals(other.getInstance())) return false;
@@ -2152,51 +2098,43 @@ public final class Wire {
     }
 
     public static meepio.kaer.protocol.Wire.ClientReport parseFrom(
-
         java.nio.ByteBuffer data)
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data);
     }
     public static meepio.kaer.protocol.Wire.ClientReport parseFrom(
-
         java.nio.ByteBuffer data,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data, extensionRegistry);
     }
     public static meepio.kaer.protocol.Wire.ClientReport parseFrom(
-
         com.google.protobuf.ByteString data)
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data);
     }
     public static meepio.kaer.protocol.Wire.ClientReport parseFrom(
-
         com.google.protobuf.ByteString data,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data, extensionRegistry);
     }
     public static meepio.kaer.protocol.Wire.ClientReport parseFrom(byte[] data)
-
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data);
     }
     public static meepio.kaer.protocol.Wire.ClientReport parseFrom(
-
         byte[] data,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data, extensionRegistry);
     }
     public static meepio.kaer.protocol.Wire.ClientReport parseFrom(java.io.InputStream input)
-
         throws java.io.IOException {
       return com.google.protobuf.GeneratedMessageV3
           .parseWithIOException(PARSER, input);
     }
     public static meepio.kaer.protocol.Wire.ClientReport parseFrom(
-
         java.io.InputStream input,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws java.io.IOException {
@@ -2205,14 +2143,12 @@ public final class Wire {
     }
 
     public static meepio.kaer.protocol.Wire.ClientReport parseDelimitedFrom(java.io.InputStream input)
-
         throws java.io.IOException {
       return com.google.protobuf.GeneratedMessageV3
           .parseDelimitedWithIOException(PARSER, input);
     }
 
     public static meepio.kaer.protocol.Wire.ClientReport parseDelimitedFrom(
-
         java.io.InputStream input,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws java.io.IOException {
@@ -2220,14 +2156,12 @@ public final class Wire {
           .parseDelimitedWithIOException(PARSER, input, extensionRegistry);
     }
     public static meepio.kaer.protocol.Wire.ClientReport parseFrom(
-
         com.google.protobuf.CodedInputStream input)
         throws java.io.IOException {
       return com.google.protobuf.GeneratedMessageV3
           .parseWithIOException(PARSER, input);
     }
     public static meepio.kaer.protocol.Wire.ClientReport parseFrom(
-
         com.google.protobuf.CodedInputStream input,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws java.io.IOException {
@@ -2241,7 +2175,6 @@ public final class Wire {
       return DEFAULT_INSTANCE.toBuilder();
     }
     public static Builder newBuilder(meepio.kaer.protocol.Wire.ClientReport prototype) {
-
       return DEFAULT_INSTANCE.toBuilder().mergeFrom(prototype);
     }
     @java.lang.Override
@@ -2267,25 +2200,20 @@ public final class Wire {
         com.google.protobuf.GeneratedMessageV3.Builder<Builder> implements
         // @@protoc_insertion_point(builder_implements:kaer.v1.ClientReport)
         meepio.kaer.protocol.Wire.ClientReportOrBuilder {
-
       public static final com.google.protobuf.Descriptors.Descriptor
           getDescriptor() {
         return meepio.kaer.protocol.Wire.internal_static_kaer_v1_ClientReport_descriptor;
-
       }
 
       @java.lang.Override
       protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
           internalGetFieldAccessorTable() {
         return meepio.kaer.protocol.Wire.internal_static_kaer_v1_ClientReport_fieldAccessorTable
-
             .ensureFieldAccessorsInitialized(
                 meepio.kaer.protocol.Wire.ClientReport.class, meepio.kaer.protocol.Wire.ClientReport.Builder.class);
-
       }
 
       // Construct using meepio.kaer.protocol.Wire.ClientReport.newBuilder()
-
       private Builder() {
 
       }
@@ -2316,21 +2244,16 @@ public final class Wire {
       public com.google.protobuf.Descriptors.Descriptor
           getDescriptorForType() {
         return meepio.kaer.protocol.Wire.internal_static_kaer_v1_ClientReport_descriptor;
-
       }
 
       @java.lang.Override
       public meepio.kaer.protocol.Wire.ClientReport getDefaultInstanceForType() {
-
         return meepio.kaer.protocol.Wire.ClientReport.getDefaultInstance();
-
       }
 
       @java.lang.Override
       public meepio.kaer.protocol.Wire.ClientReport build() {
-
         meepio.kaer.protocol.Wire.ClientReport result = buildPartial();
-
         if (!result.isInitialized()) {
           throw newUninitializedMessageException(result);
         }
@@ -2339,9 +2262,7 @@ public final class Wire {
 
       @java.lang.Override
       public meepio.kaer.protocol.Wire.ClientReport buildPartial() {
-
         meepio.kaer.protocol.Wire.ClientReport result = new meepio.kaer.protocol.Wire.ClientReport(this);
-
         buildPartialRepeatedFields(result);
         if (bitField0_ != 0) { buildPartial0(result); }
         onBuilt();
@@ -2349,7 +2270,6 @@ public final class Wire {
       }
 
       private void buildPartialRepeatedFields(meepio.kaer.protocol.Wire.ClientReport result) {
-
         if (subscriptionsBuilder_ == null) {
           if (((bitField0_ & 0x00000004) != 0)) {
             subscriptions_ = java.util.Collections.unmodifiableList(subscriptions_);
@@ -2362,7 +2282,6 @@ public final class Wire {
       }
 
       private void buildPartial0(meepio.kaer.protocol.Wire.ClientReport result) {
-
         int from_bitField0_ = bitField0_;
         if (((from_bitField0_ & 0x00000001) != 0)) {
           result.instance_ = instance_;
@@ -2410,9 +2329,7 @@ public final class Wire {
       @java.lang.Override
       public Builder mergeFrom(com.google.protobuf.Message other) {
         if (other instanceof meepio.kaer.protocol.Wire.ClientReport) {
-
           return mergeFrom((meepio.kaer.protocol.Wire.ClientReport)other);
-
         } else {
           super.mergeFrom(other);
           return this;
@@ -2420,9 +2337,7 @@ public final class Wire {
       }
 
       public Builder mergeFrom(meepio.kaer.protocol.Wire.ClientReport other) {
-
         if (other == meepio.kaer.protocol.Wire.ClientReport.getDefaultInstance()) return this;
-
         if (!other.getInstance().isEmpty()) {
           instance_ = other.instance_;
           bitField0_ |= 0x00000001;
@@ -2500,10 +2415,8 @@ public final class Wire {
               } // case 18
               case 26: {
                 meepio.kaer.protocol.Wire.Subscription m =
-
                     input.readMessage(
                         meepio.kaer.protocol.Wire.Subscription.parser(),
-
                         extensionRegistry);
                 if (subscriptionsBuilder_ == null) {
                   ensureSubscriptionsIsMutable();
@@ -2720,19 +2633,16 @@ public final class Wire {
       }
 
       private java.util.List<meepio.kaer.protocol.Wire.Subscription> subscriptions_ =
-
         java.util.Collections.emptyList();
       private void ensureSubscriptionsIsMutable() {
         if (!((bitField0_ & 0x00000004) != 0)) {
           subscriptions_ = new java.util.ArrayList<meepio.kaer.protocol.Wire.Subscription>(subscriptions_);
-
           bitField0_ |= 0x00000004;
          }
       }
 
       private com.google.protobuf.RepeatedFieldBuilderV3<
           meepio.kaer.protocol.Wire.Subscription, meepio.kaer.protocol.Wire.Subscription.Builder, meepio.kaer.protocol.Wire.SubscriptionOrBuilder> subscriptionsBuilder_;
-
 
       /**
        * <pre>
@@ -2742,7 +2652,6 @@ public final class Wire {
        * <code>repeated .kaer.v1.Subscription subscriptions = 3;</code>
        */
       public java.util.List<meepio.kaer.protocol.Wire.Subscription> getSubscriptionsList() {
-
         if (subscriptionsBuilder_ == null) {
           return java.util.Collections.unmodifiableList(subscriptions_);
         } else {
@@ -2771,7 +2680,6 @@ public final class Wire {
        * <code>repeated .kaer.v1.Subscription subscriptions = 3;</code>
        */
       public meepio.kaer.protocol.Wire.Subscription getSubscriptions(int index) {
-
         if (subscriptionsBuilder_ == null) {
           return subscriptions_.get(index);
         } else {
@@ -2787,7 +2695,6 @@ public final class Wire {
        */
       public Builder setSubscriptions(
           int index, meepio.kaer.protocol.Wire.Subscription value) {
-
         if (subscriptionsBuilder_ == null) {
           if (value == null) {
             throw new NullPointerException();
@@ -2809,7 +2716,6 @@ public final class Wire {
        */
       public Builder setSubscriptions(
           int index, meepio.kaer.protocol.Wire.Subscription.Builder builderForValue) {
-
         if (subscriptionsBuilder_ == null) {
           ensureSubscriptionsIsMutable();
           subscriptions_.set(index, builderForValue.build());
@@ -2827,7 +2733,6 @@ public final class Wire {
        * <code>repeated .kaer.v1.Subscription subscriptions = 3;</code>
        */
       public Builder addSubscriptions(meepio.kaer.protocol.Wire.Subscription value) {
-
         if (subscriptionsBuilder_ == null) {
           if (value == null) {
             throw new NullPointerException();
@@ -2849,7 +2754,6 @@ public final class Wire {
        */
       public Builder addSubscriptions(
           int index, meepio.kaer.protocol.Wire.Subscription value) {
-
         if (subscriptionsBuilder_ == null) {
           if (value == null) {
             throw new NullPointerException();
@@ -2871,7 +2775,6 @@ public final class Wire {
        */
       public Builder addSubscriptions(
           meepio.kaer.protocol.Wire.Subscription.Builder builderForValue) {
-
         if (subscriptionsBuilder_ == null) {
           ensureSubscriptionsIsMutable();
           subscriptions_.add(builderForValue.build());
@@ -2890,7 +2793,6 @@ public final class Wire {
        */
       public Builder addSubscriptions(
           int index, meepio.kaer.protocol.Wire.Subscription.Builder builderForValue) {
-
         if (subscriptionsBuilder_ == null) {
           ensureSubscriptionsIsMutable();
           subscriptions_.add(index, builderForValue.build());
@@ -2909,7 +2811,6 @@ public final class Wire {
        */
       public Builder addAllSubscriptions(
           java.lang.Iterable<? extends meepio.kaer.protocol.Wire.Subscription> values) {
-
         if (subscriptionsBuilder_ == null) {
           ensureSubscriptionsIsMutable();
           com.google.protobuf.AbstractMessageLite.Builder.addAll(
@@ -2962,7 +2863,6 @@ public final class Wire {
        * <code>repeated .kaer.v1.Subscription subscriptions = 3;</code>
        */
       public meepio.kaer.protocol.Wire.Subscription.Builder getSubscriptionsBuilder(
-
           int index) {
         return getSubscriptionsFieldBuilder().getBuilder(index);
       }
@@ -2974,7 +2874,6 @@ public final class Wire {
        * <code>repeated .kaer.v1.Subscription subscriptions = 3;</code>
        */
       public meepio.kaer.protocol.Wire.SubscriptionOrBuilder getSubscriptionsOrBuilder(
-
           int index) {
         if (subscriptionsBuilder_ == null) {
           return subscriptions_.get(index);  } else {
@@ -2988,8 +2887,7 @@ public final class Wire {
        *
        * <code>repeated .kaer.v1.Subscription subscriptions = 3;</code>
        */
-      public java.util.List<? extends meepio.kaer.protocol.Wire.SubscriptionOrBuilder>
-
+      public java.util.List<? extends meepio.kaer.protocol.Wire.SubscriptionOrBuilder> 
            getSubscriptionsOrBuilderList() {
         if (subscriptionsBuilder_ != null) {
           return subscriptionsBuilder_.getMessageOrBuilderList();
@@ -3005,10 +2903,8 @@ public final class Wire {
        * <code>repeated .kaer.v1.Subscription subscriptions = 3;</code>
        */
       public meepio.kaer.protocol.Wire.Subscription.Builder addSubscriptionsBuilder() {
-
         return getSubscriptionsFieldBuilder().addBuilder(
             meepio.kaer.protocol.Wire.Subscription.getDefaultInstance());
-
       }
       /**
        * <pre>
@@ -3018,11 +2914,9 @@ public final class Wire {
        * <code>repeated .kaer.v1.Subscription subscriptions = 3;</code>
        */
       public meepio.kaer.protocol.Wire.Subscription.Builder addSubscriptionsBuilder(
-
           int index) {
         return getSubscriptionsFieldBuilder().addBuilder(
             index, meepio.kaer.protocol.Wire.Subscription.getDefaultInstance());
-
       }
       /**
        * <pre>
@@ -3031,19 +2925,16 @@ public final class Wire {
        *
        * <code>repeated .kaer.v1.Subscription subscriptions = 3;</code>
        */
-      public java.util.List<meepio.kaer.protocol.Wire.Subscription.Builder>
-
+      public java.util.List<meepio.kaer.protocol.Wire.Subscription.Builder> 
            getSubscriptionsBuilderList() {
         return getSubscriptionsFieldBuilder().getBuilderList();
       }
       private com.google.protobuf.RepeatedFieldBuilderV3<
-          meepio.kaer.protocol.Wire.Subscription, meepio.kaer.protocol.Wire.Subscription.Builder, meepio.kaer.protocol.Wire.SubscriptionOrBuilder>
-
+          meepio.kaer.protocol.Wire.Subscription, meepio.kaer.protocol.Wire.Subscription.Builder, meepio.kaer.protocol.Wire.SubscriptionOrBuilder> 
           getSubscriptionsFieldBuilder() {
         if (subscriptionsBuilder_ == null) {
           subscriptionsBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
               meepio.kaer.protocol.Wire.Subscription, meepio.kaer.protocol.Wire.Subscription.Builder, meepio.kaer.protocol.Wire.SubscriptionOrBuilder>(
-
                   subscriptions_,
                   ((bitField0_ & 0x00000004) != 0),
                   getParentForChildren(),
@@ -3114,14 +3005,11 @@ public final class Wire {
 
     // @@protoc_insertion_point(class_scope:kaer.v1.ClientReport)
     private static final meepio.kaer.protocol.Wire.ClientReport DEFAULT_INSTANCE;
-
     static {
       DEFAULT_INSTANCE = new meepio.kaer.protocol.Wire.ClientReport();
-
     }
 
     public static meepio.kaer.protocol.Wire.ClientReport getDefaultInstance() {
-
       return DEFAULT_INSTANCE;
     }
 
@@ -3158,7 +3046,6 @@ public final class Wire {
 
     @java.lang.Override
     public meepio.kaer.protocol.Wire.ClientReport getDefaultInstanceForType() {
-
       return DEFAULT_INSTANCE;
     }
 
@@ -3225,6 +3112,16 @@ public final class Wire {
      * @return The generation.
      */
     long getGeneration();
+
+    /**
+     * <pre>
+     * 配置集已被撤销。为 true 时 version 与 sha256 为空，客户端必须清除内存快照并写入本地墓碑。
+     * </pre>
+     *
+     * <code>bool revoked = 6;</code>
+     * @return The revoked.
+     */
+    boolean getRevoked();
   }
   /**
    * <pre>
@@ -3257,17 +3154,14 @@ public final class Wire {
     public static final com.google.protobuf.Descriptors.Descriptor
         getDescriptor() {
       return meepio.kaer.protocol.Wire.internal_static_kaer_v1_Target_descriptor;
-
     }
 
     @java.lang.Override
     protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
         internalGetFieldAccessorTable() {
       return meepio.kaer.protocol.Wire.internal_static_kaer_v1_Target_fieldAccessorTable
-
           .ensureFieldAccessorsInitialized(
               meepio.kaer.protocol.Wire.Target.class, meepio.kaer.protocol.Wire.Target.Builder.class);
-
     }
 
     public static final int DATA_SET_ID_FIELD_NUMBER = 1;
@@ -3397,6 +3291,21 @@ public final class Wire {
       return generation_;
     }
 
+    public static final int REVOKED_FIELD_NUMBER = 6;
+    private boolean revoked_ = false;
+    /**
+     * <pre>
+     * 配置集已被撤销。为 true 时 version 与 sha256 为空，客户端必须清除内存快照并写入本地墓碑。
+     * </pre>
+     *
+     * <code>bool revoked = 6;</code>
+     * @return The revoked.
+     */
+    @java.lang.Override
+    public boolean getRevoked() {
+      return revoked_;
+    }
+
     private byte memoizedIsInitialized = -1;
     @java.lang.Override
     public final boolean isInitialized() {
@@ -3426,6 +3335,9 @@ public final class Wire {
       if (generation_ != 0L) {
         output.writeInt64(5, generation_);
       }
+      if (revoked_ != false) {
+        output.writeBool(6, revoked_);
+      }
       getUnknownFields().writeTo(output);
     }
 
@@ -3453,6 +3365,10 @@ public final class Wire {
         size += com.google.protobuf.CodedOutputStream
           .computeInt64Size(5, generation_);
       }
+      if (revoked_ != false) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeBoolSize(6, revoked_);
+      }
       size += getUnknownFields().getSerializedSize();
       memoizedSize = size;
       return size;
@@ -3464,11 +3380,9 @@ public final class Wire {
        return true;
       }
       if (!(obj instanceof meepio.kaer.protocol.Wire.Target)) {
-
         return super.equals(obj);
       }
       meepio.kaer.protocol.Wire.Target other = (meepio.kaer.protocol.Wire.Target) obj;
-
 
       if (!getDataSetId()
           .equals(other.getDataSetId())) return false;
@@ -3480,6 +3394,8 @@ public final class Wire {
           .equals(other.getSha256())) return false;
       if (getGeneration()
           != other.getGeneration()) return false;
+      if (getRevoked()
+          != other.getRevoked()) return false;
       if (!getUnknownFields().equals(other.getUnknownFields())) return false;
       return true;
     }
@@ -3504,57 +3420,52 @@ public final class Wire {
       hash = (37 * hash) + GENERATION_FIELD_NUMBER;
       hash = (53 * hash) + com.google.protobuf.Internal.hashLong(
           getGeneration());
+      hash = (37 * hash) + REVOKED_FIELD_NUMBER;
+      hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
+          getRevoked());
       hash = (29 * hash) + getUnknownFields().hashCode();
       memoizedHashCode = hash;
       return hash;
     }
 
     public static meepio.kaer.protocol.Wire.Target parseFrom(
-
         java.nio.ByteBuffer data)
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data);
     }
     public static meepio.kaer.protocol.Wire.Target parseFrom(
-
         java.nio.ByteBuffer data,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data, extensionRegistry);
     }
     public static meepio.kaer.protocol.Wire.Target parseFrom(
-
         com.google.protobuf.ByteString data)
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data);
     }
     public static meepio.kaer.protocol.Wire.Target parseFrom(
-
         com.google.protobuf.ByteString data,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data, extensionRegistry);
     }
     public static meepio.kaer.protocol.Wire.Target parseFrom(byte[] data)
-
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data);
     }
     public static meepio.kaer.protocol.Wire.Target parseFrom(
-
         byte[] data,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data, extensionRegistry);
     }
     public static meepio.kaer.protocol.Wire.Target parseFrom(java.io.InputStream input)
-
         throws java.io.IOException {
       return com.google.protobuf.GeneratedMessageV3
           .parseWithIOException(PARSER, input);
     }
     public static meepio.kaer.protocol.Wire.Target parseFrom(
-
         java.io.InputStream input,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws java.io.IOException {
@@ -3563,14 +3474,12 @@ public final class Wire {
     }
 
     public static meepio.kaer.protocol.Wire.Target parseDelimitedFrom(java.io.InputStream input)
-
         throws java.io.IOException {
       return com.google.protobuf.GeneratedMessageV3
           .parseDelimitedWithIOException(PARSER, input);
     }
 
     public static meepio.kaer.protocol.Wire.Target parseDelimitedFrom(
-
         java.io.InputStream input,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws java.io.IOException {
@@ -3578,14 +3487,12 @@ public final class Wire {
           .parseDelimitedWithIOException(PARSER, input, extensionRegistry);
     }
     public static meepio.kaer.protocol.Wire.Target parseFrom(
-
         com.google.protobuf.CodedInputStream input)
         throws java.io.IOException {
       return com.google.protobuf.GeneratedMessageV3
           .parseWithIOException(PARSER, input);
     }
     public static meepio.kaer.protocol.Wire.Target parseFrom(
-
         com.google.protobuf.CodedInputStream input,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws java.io.IOException {
@@ -3599,7 +3506,6 @@ public final class Wire {
       return DEFAULT_INSTANCE.toBuilder();
     }
     public static Builder newBuilder(meepio.kaer.protocol.Wire.Target prototype) {
-
       return DEFAULT_INSTANCE.toBuilder().mergeFrom(prototype);
     }
     @java.lang.Override
@@ -3625,25 +3531,20 @@ public final class Wire {
         com.google.protobuf.GeneratedMessageV3.Builder<Builder> implements
         // @@protoc_insertion_point(builder_implements:kaer.v1.Target)
         meepio.kaer.protocol.Wire.TargetOrBuilder {
-
       public static final com.google.protobuf.Descriptors.Descriptor
           getDescriptor() {
         return meepio.kaer.protocol.Wire.internal_static_kaer_v1_Target_descriptor;
-
       }
 
       @java.lang.Override
       protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
           internalGetFieldAccessorTable() {
         return meepio.kaer.protocol.Wire.internal_static_kaer_v1_Target_fieldAccessorTable
-
             .ensureFieldAccessorsInitialized(
                 meepio.kaer.protocol.Wire.Target.class, meepio.kaer.protocol.Wire.Target.Builder.class);
-
       }
 
       // Construct using meepio.kaer.protocol.Wire.Target.newBuilder()
-
       private Builder() {
 
       }
@@ -3662,6 +3563,7 @@ public final class Wire {
         revision_ = 0L;
         sha256_ = "";
         generation_ = 0L;
+        revoked_ = false;
         return this;
       }
 
@@ -3669,21 +3571,16 @@ public final class Wire {
       public com.google.protobuf.Descriptors.Descriptor
           getDescriptorForType() {
         return meepio.kaer.protocol.Wire.internal_static_kaer_v1_Target_descriptor;
-
       }
 
       @java.lang.Override
       public meepio.kaer.protocol.Wire.Target getDefaultInstanceForType() {
-
         return meepio.kaer.protocol.Wire.Target.getDefaultInstance();
-
       }
 
       @java.lang.Override
       public meepio.kaer.protocol.Wire.Target build() {
-
         meepio.kaer.protocol.Wire.Target result = buildPartial();
-
         if (!result.isInitialized()) {
           throw newUninitializedMessageException(result);
         }
@@ -3692,16 +3589,13 @@ public final class Wire {
 
       @java.lang.Override
       public meepio.kaer.protocol.Wire.Target buildPartial() {
-
         meepio.kaer.protocol.Wire.Target result = new meepio.kaer.protocol.Wire.Target(this);
-
         if (bitField0_ != 0) { buildPartial0(result); }
         onBuilt();
         return result;
       }
 
       private void buildPartial0(meepio.kaer.protocol.Wire.Target result) {
-
         int from_bitField0_ = bitField0_;
         if (((from_bitField0_ & 0x00000001) != 0)) {
           result.dataSetId_ = dataSetId_;
@@ -3717,6 +3611,9 @@ public final class Wire {
         }
         if (((from_bitField0_ & 0x00000010) != 0)) {
           result.generation_ = generation_;
+        }
+        if (((from_bitField0_ & 0x00000020) != 0)) {
+          result.revoked_ = revoked_;
         }
       }
 
@@ -3755,9 +3652,7 @@ public final class Wire {
       @java.lang.Override
       public Builder mergeFrom(com.google.protobuf.Message other) {
         if (other instanceof meepio.kaer.protocol.Wire.Target) {
-
           return mergeFrom((meepio.kaer.protocol.Wire.Target)other);
-
         } else {
           super.mergeFrom(other);
           return this;
@@ -3765,9 +3660,7 @@ public final class Wire {
       }
 
       public Builder mergeFrom(meepio.kaer.protocol.Wire.Target other) {
-
         if (other == meepio.kaer.protocol.Wire.Target.getDefaultInstance()) return this;
-
         if (!other.getDataSetId().isEmpty()) {
           dataSetId_ = other.dataSetId_;
           bitField0_ |= 0x00000001;
@@ -3786,6 +3679,9 @@ public final class Wire {
         }
         if (other.getGeneration() != 0L) {
           setGeneration(other.getGeneration());
+        }
+        if (other.getRevoked() != false) {
+          setRevoked(other.getRevoked());
         }
         this.mergeUnknownFields(other.getUnknownFields());
         onChanged();
@@ -3838,6 +3734,11 @@ public final class Wire {
                 bitField0_ |= 0x00000010;
                 break;
               } // case 40
+              case 48: {
+                revoked_ = input.readBool();
+                bitField0_ |= 0x00000020;
+                break;
+              } // case 48
               default: {
                 if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                   done = true; // was an endgroup tag
@@ -4138,6 +4039,50 @@ public final class Wire {
         onChanged();
         return this;
       }
+
+      private boolean revoked_ ;
+      /**
+       * <pre>
+       * 配置集已被撤销。为 true 时 version 与 sha256 为空，客户端必须清除内存快照并写入本地墓碑。
+       * </pre>
+       *
+       * <code>bool revoked = 6;</code>
+       * @return The revoked.
+       */
+      @java.lang.Override
+      public boolean getRevoked() {
+        return revoked_;
+      }
+      /**
+       * <pre>
+       * 配置集已被撤销。为 true 时 version 与 sha256 为空，客户端必须清除内存快照并写入本地墓碑。
+       * </pre>
+       *
+       * <code>bool revoked = 6;</code>
+       * @param value The revoked to set.
+       * @return This builder for chaining.
+       */
+      public Builder setRevoked(boolean value) {
+
+        revoked_ = value;
+        bitField0_ |= 0x00000020;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * 配置集已被撤销。为 true 时 version 与 sha256 为空，客户端必须清除内存快照并写入本地墓碑。
+       * </pre>
+       *
+       * <code>bool revoked = 6;</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearRevoked() {
+        bitField0_ = (bitField0_ & ~0x00000020);
+        revoked_ = false;
+        onChanged();
+        return this;
+      }
       @java.lang.Override
       public final Builder setUnknownFields(
           final com.google.protobuf.UnknownFieldSet unknownFields) {
@@ -4156,14 +4101,11 @@ public final class Wire {
 
     // @@protoc_insertion_point(class_scope:kaer.v1.Target)
     private static final meepio.kaer.protocol.Wire.Target DEFAULT_INSTANCE;
-
     static {
       DEFAULT_INSTANCE = new meepio.kaer.protocol.Wire.Target();
-
     }
 
     public static meepio.kaer.protocol.Wire.Target getDefaultInstance() {
-
       return DEFAULT_INSTANCE;
     }
 
@@ -4200,7 +4142,6 @@ public final class Wire {
 
     @java.lang.Override
     public meepio.kaer.protocol.Wire.Target getDefaultInstanceForType() {
-
       return DEFAULT_INSTANCE;
     }
 
@@ -4228,7 +4169,6 @@ public final class Wire {
      * @return The target.
      */
     meepio.kaer.protocol.Wire.Target getTarget();
-
     /**
      * <pre>
      * 包含配置集、内容版本、计划修订与摘要，客户端与请求目标逐项比对。
@@ -4237,7 +4177,6 @@ public final class Wire {
      * <code>.kaer.v1.Target target = 1;</code>
      */
     meepio.kaer.protocol.Wire.TargetOrBuilder getTargetOrBuilder();
-
 
     /**
      * <pre>
@@ -4279,23 +4218,19 @@ public final class Wire {
     public static final com.google.protobuf.Descriptors.Descriptor
         getDescriptor() {
       return meepio.kaer.protocol.Wire.internal_static_kaer_v1_Snapshot_descriptor;
-
     }
 
     @java.lang.Override
     protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
         internalGetFieldAccessorTable() {
       return meepio.kaer.protocol.Wire.internal_static_kaer_v1_Snapshot_fieldAccessorTable
-
           .ensureFieldAccessorsInitialized(
               meepio.kaer.protocol.Wire.Snapshot.class, meepio.kaer.protocol.Wire.Snapshot.Builder.class);
-
     }
 
     private int bitField0_;
     public static final int TARGET_FIELD_NUMBER = 1;
     private meepio.kaer.protocol.Wire.Target target_;
-
     /**
      * <pre>
      * 包含配置集、内容版本、计划修订与摘要，客户端与请求目标逐项比对。
@@ -4318,9 +4253,7 @@ public final class Wire {
      */
     @java.lang.Override
     public meepio.kaer.protocol.Wire.Target getTarget() {
-
       return target_ == null ? meepio.kaer.protocol.Wire.Target.getDefaultInstance() : target_;
-
     }
     /**
      * <pre>
@@ -4331,9 +4264,7 @@ public final class Wire {
      */
     @java.lang.Override
     public meepio.kaer.protocol.Wire.TargetOrBuilder getTargetOrBuilder() {
-
       return target_ == null ? meepio.kaer.protocol.Wire.Target.getDefaultInstance() : target_;
-
     }
 
     public static final int CONTENT_FIELD_NUMBER = 2;
@@ -4399,11 +4330,9 @@ public final class Wire {
        return true;
       }
       if (!(obj instanceof meepio.kaer.protocol.Wire.Snapshot)) {
-
         return super.equals(obj);
       }
       meepio.kaer.protocol.Wire.Snapshot other = (meepio.kaer.protocol.Wire.Snapshot) obj;
-
 
       if (hasTarget() != other.hasTarget()) return false;
       if (hasTarget()) {
@@ -4435,51 +4364,43 @@ public final class Wire {
     }
 
     public static meepio.kaer.protocol.Wire.Snapshot parseFrom(
-
         java.nio.ByteBuffer data)
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data);
     }
     public static meepio.kaer.protocol.Wire.Snapshot parseFrom(
-
         java.nio.ByteBuffer data,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data, extensionRegistry);
     }
     public static meepio.kaer.protocol.Wire.Snapshot parseFrom(
-
         com.google.protobuf.ByteString data)
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data);
     }
     public static meepio.kaer.protocol.Wire.Snapshot parseFrom(
-
         com.google.protobuf.ByteString data,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data, extensionRegistry);
     }
     public static meepio.kaer.protocol.Wire.Snapshot parseFrom(byte[] data)
-
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data);
     }
     public static meepio.kaer.protocol.Wire.Snapshot parseFrom(
-
         byte[] data,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws com.google.protobuf.InvalidProtocolBufferException {
       return PARSER.parseFrom(data, extensionRegistry);
     }
     public static meepio.kaer.protocol.Wire.Snapshot parseFrom(java.io.InputStream input)
-
         throws java.io.IOException {
       return com.google.protobuf.GeneratedMessageV3
           .parseWithIOException(PARSER, input);
     }
     public static meepio.kaer.protocol.Wire.Snapshot parseFrom(
-
         java.io.InputStream input,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws java.io.IOException {
@@ -4488,14 +4409,12 @@ public final class Wire {
     }
 
     public static meepio.kaer.protocol.Wire.Snapshot parseDelimitedFrom(java.io.InputStream input)
-
         throws java.io.IOException {
       return com.google.protobuf.GeneratedMessageV3
           .parseDelimitedWithIOException(PARSER, input);
     }
 
     public static meepio.kaer.protocol.Wire.Snapshot parseDelimitedFrom(
-
         java.io.InputStream input,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws java.io.IOException {
@@ -4503,14 +4422,12 @@ public final class Wire {
           .parseDelimitedWithIOException(PARSER, input, extensionRegistry);
     }
     public static meepio.kaer.protocol.Wire.Snapshot parseFrom(
-
         com.google.protobuf.CodedInputStream input)
         throws java.io.IOException {
       return com.google.protobuf.GeneratedMessageV3
           .parseWithIOException(PARSER, input);
     }
     public static meepio.kaer.protocol.Wire.Snapshot parseFrom(
-
         com.google.protobuf.CodedInputStream input,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws java.io.IOException {
@@ -4524,7 +4441,6 @@ public final class Wire {
       return DEFAULT_INSTANCE.toBuilder();
     }
     public static Builder newBuilder(meepio.kaer.protocol.Wire.Snapshot prototype) {
-
       return DEFAULT_INSTANCE.toBuilder().mergeFrom(prototype);
     }
     @java.lang.Override
@@ -4550,25 +4466,20 @@ public final class Wire {
         com.google.protobuf.GeneratedMessageV3.Builder<Builder> implements
         // @@protoc_insertion_point(builder_implements:kaer.v1.Snapshot)
         meepio.kaer.protocol.Wire.SnapshotOrBuilder {
-
       public static final com.google.protobuf.Descriptors.Descriptor
           getDescriptor() {
         return meepio.kaer.protocol.Wire.internal_static_kaer_v1_Snapshot_descriptor;
-
       }
 
       @java.lang.Override
       protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
           internalGetFieldAccessorTable() {
         return meepio.kaer.protocol.Wire.internal_static_kaer_v1_Snapshot_fieldAccessorTable
-
             .ensureFieldAccessorsInitialized(
                 meepio.kaer.protocol.Wire.Snapshot.class, meepio.kaer.protocol.Wire.Snapshot.Builder.class);
-
       }
 
       // Construct using meepio.kaer.protocol.Wire.Snapshot.newBuilder()
-
       private Builder() {
         maybeForceBuilderInitialization();
       }
@@ -4601,21 +4512,16 @@ public final class Wire {
       public com.google.protobuf.Descriptors.Descriptor
           getDescriptorForType() {
         return meepio.kaer.protocol.Wire.internal_static_kaer_v1_Snapshot_descriptor;
-
       }
 
       @java.lang.Override
       public meepio.kaer.protocol.Wire.Snapshot getDefaultInstanceForType() {
-
         return meepio.kaer.protocol.Wire.Snapshot.getDefaultInstance();
-
       }
 
       @java.lang.Override
       public meepio.kaer.protocol.Wire.Snapshot build() {
-
         meepio.kaer.protocol.Wire.Snapshot result = buildPartial();
-
         if (!result.isInitialized()) {
           throw newUninitializedMessageException(result);
         }
@@ -4624,16 +4530,13 @@ public final class Wire {
 
       @java.lang.Override
       public meepio.kaer.protocol.Wire.Snapshot buildPartial() {
-
         meepio.kaer.protocol.Wire.Snapshot result = new meepio.kaer.protocol.Wire.Snapshot(this);
-
         if (bitField0_ != 0) { buildPartial0(result); }
         onBuilt();
         return result;
       }
 
       private void buildPartial0(meepio.kaer.protocol.Wire.Snapshot result) {
-
         int from_bitField0_ = bitField0_;
         int to_bitField0_ = 0;
         if (((from_bitField0_ & 0x00000001) != 0)) {
@@ -4683,9 +4586,7 @@ public final class Wire {
       @java.lang.Override
       public Builder mergeFrom(com.google.protobuf.Message other) {
         if (other instanceof meepio.kaer.protocol.Wire.Snapshot) {
-
           return mergeFrom((meepio.kaer.protocol.Wire.Snapshot)other);
-
         } else {
           super.mergeFrom(other);
           return this;
@@ -4693,9 +4594,7 @@ public final class Wire {
       }
 
       public Builder mergeFrom(meepio.kaer.protocol.Wire.Snapshot other) {
-
         if (other == meepio.kaer.protocol.Wire.Snapshot.getDefaultInstance()) return this;
-
         if (other.hasTarget()) {
           mergeTarget(other.getTarget());
         }
@@ -4758,10 +4657,8 @@ public final class Wire {
       private int bitField0_;
 
       private meepio.kaer.protocol.Wire.Target target_;
-
       private com.google.protobuf.SingleFieldBuilderV3<
           meepio.kaer.protocol.Wire.Target, meepio.kaer.protocol.Wire.Target.Builder, meepio.kaer.protocol.Wire.TargetOrBuilder> targetBuilder_;
-
       /**
        * <pre>
        * 包含配置集、内容版本、计划修订与摘要，客户端与请求目标逐项比对。
@@ -4782,10 +4679,8 @@ public final class Wire {
        * @return The target.
        */
       public meepio.kaer.protocol.Wire.Target getTarget() {
-
         if (targetBuilder_ == null) {
           return target_ == null ? meepio.kaer.protocol.Wire.Target.getDefaultInstance() : target_;
-
         } else {
           return targetBuilder_.getMessage();
         }
@@ -4798,7 +4693,6 @@ public final class Wire {
        * <code>.kaer.v1.Target target = 1;</code>
        */
       public Builder setTarget(meepio.kaer.protocol.Wire.Target value) {
-
         if (targetBuilder_ == null) {
           if (value == null) {
             throw new NullPointerException();
@@ -4820,7 +4714,6 @@ public final class Wire {
        */
       public Builder setTarget(
           meepio.kaer.protocol.Wire.Target.Builder builderForValue) {
-
         if (targetBuilder_ == null) {
           target_ = builderForValue.build();
         } else {
@@ -4838,12 +4731,10 @@ public final class Wire {
        * <code>.kaer.v1.Target target = 1;</code>
        */
       public Builder mergeTarget(meepio.kaer.protocol.Wire.Target value) {
-
         if (targetBuilder_ == null) {
           if (((bitField0_ & 0x00000001) != 0) &&
             target_ != null &&
             target_ != meepio.kaer.protocol.Wire.Target.getDefaultInstance()) {
-
             getTargetBuilder().mergeFrom(value);
           } else {
             target_ = value;
@@ -4882,7 +4773,6 @@ public final class Wire {
        * <code>.kaer.v1.Target target = 1;</code>
        */
       public meepio.kaer.protocol.Wire.Target.Builder getTargetBuilder() {
-
         bitField0_ |= 0x00000001;
         onChanged();
         return getTargetFieldBuilder().getBuilder();
@@ -4895,13 +4785,11 @@ public final class Wire {
        * <code>.kaer.v1.Target target = 1;</code>
        */
       public meepio.kaer.protocol.Wire.TargetOrBuilder getTargetOrBuilder() {
-
         if (targetBuilder_ != null) {
           return targetBuilder_.getMessageOrBuilder();
         } else {
           return target_ == null ?
               meepio.kaer.protocol.Wire.Target.getDefaultInstance() : target_;
-
         }
       }
       /**
@@ -4912,13 +4800,11 @@ public final class Wire {
        * <code>.kaer.v1.Target target = 1;</code>
        */
       private com.google.protobuf.SingleFieldBuilderV3<
-          meepio.kaer.protocol.Wire.Target, meepio.kaer.protocol.Wire.Target.Builder, meepio.kaer.protocol.Wire.TargetOrBuilder>
-
+          meepio.kaer.protocol.Wire.Target, meepio.kaer.protocol.Wire.Target.Builder, meepio.kaer.protocol.Wire.TargetOrBuilder> 
           getTargetFieldBuilder() {
         if (targetBuilder_ == null) {
           targetBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
               meepio.kaer.protocol.Wire.Target, meepio.kaer.protocol.Wire.Target.Builder, meepio.kaer.protocol.Wire.TargetOrBuilder>(
-
                   getTarget(),
                   getParentForChildren(),
                   isClean());
@@ -4988,14 +4874,11 @@ public final class Wire {
 
     // @@protoc_insertion_point(class_scope:kaer.v1.Snapshot)
     private static final meepio.kaer.protocol.Wire.Snapshot DEFAULT_INSTANCE;
-
     static {
       DEFAULT_INSTANCE = new meepio.kaer.protocol.Wire.Snapshot();
-
     }
 
     public static meepio.kaer.protocol.Wire.Snapshot getDefaultInstance() {
-
       return DEFAULT_INSTANCE;
     }
 
@@ -5032,7 +4915,6 @@ public final class Wire {
 
     @java.lang.Override
     public meepio.kaer.protocol.Wire.Snapshot getDefaultInstanceForType() {
-
       return DEFAULT_INSTANCE;
     }
 
@@ -5077,16 +4959,15 @@ public final class Wire {
       "B\027\n\025_notification_pending\"n\n\014ClientRepor" +
       "t\022\020\n\010instance\030\001 \001(\t\022\014\n\004boot\030\002 \001(\t\022,\n\rsub" +
       "scriptions\030\003 \003(\0132\025.kaer.v1.Subscription\022" +
-      "\020\n\010sequence\030\004 \001(\003\"d\n\006Target\022\023\n\013data_set_" +
+      "\020\n\010sequence\030\004 \001(\003\"u\n\006Target\022\023\n\013data_set_" +
       "id\030\001 \001(\t\022\017\n\007version\030\002 \001(\003\022\020\n\010revision\030\003 " +
-      "\001(\003\022\016\n\006sha256\030\004 \001(\t\022\022\n\ngeneration\030\005 \001(\003\"" +
-      "<\n\010Snapshot\022\037\n\006target\030\001 \001(\0132\017.kaer.v1.Ta" +
-      "rget\022\017\n\007content\030\002 \001(\0142v\n\014Distribution\0223\n" +
-      "\005Watch\022\025.kaer.v1.ClientReport\032\017.kaer.v1." +
-      "Target(\0010\001\0221\n\013GetSnapshot\022\017.kaer.v1.Targ" +
-      "et\032\021.kaer.v1.SnapshotB\030\n\020meepio.kaer.protoco" +
-
-      "lB\004Wireb\006proto3"
+      "\001(\003\022\016\n\006sha256\030\004 \001(\t\022\022\n\ngeneration\030\005 \001(\003\022" +
+      "\017\n\007revoked\030\006 \001(\010\"<\n\010Snapshot\022\037\n\006target\030\001" +
+      " \001(\0132\017.kaer.v1.Target\022\017\n\007content\030\002 \001(\0142v" +
+      "\n\014Distribution\0223\n\005Watch\022\025.kaer.v1.Client" +
+      "Report\032\017.kaer.v1.Target(\0010\001\0221\n\013GetSnapsh" +
+      "ot\022\017.kaer.v1.Target\032\021.kaer.v1.SnapshotB\034" +
+      "\n\024meepio.kaer.protocolB\004Wireb\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -5109,7 +4990,7 @@ public final class Wire {
     internal_static_kaer_v1_Target_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_kaer_v1_Target_descriptor,
-        new java.lang.String[] { "DataSetId", "Version", "Revision", "Sha256", "Generation", });
+        new java.lang.String[] { "DataSetId", "Version", "Revision", "Sha256", "Generation", "Revoked", });
     internal_static_kaer_v1_Snapshot_descriptor =
       getDescriptor().getMessageTypes().get(3);
     internal_static_kaer_v1_Snapshot_fieldAccessorTable = new

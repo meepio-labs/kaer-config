@@ -127,6 +127,11 @@ function openRelease(review) {
   error.value = ''
   releaseDialog.value.showModal()
 }
+function openRevoke() {
+  if (!selected.value || selected.value.REVOKED) return
+  action.value = 'revoke'
+  openRelease(false)
+}
 async function confirmRelease(event) {
   if (!releaseDialog.value?.open || !releaseDialog.value.contains(event.submitter)) return
   const dialog = releaseDialog.value
@@ -227,7 +232,17 @@ watch([grayMode,selected,action], () => {
 const needsIp = computed(() => ['publish','expand'].includes(action.value) && grayMode.value === 'ip' && (ipLoading.value || !selectedIps.value.length))
 
 const error = ref(''), notice = ref('')
-const actions = { publish: '发布', expand: '扩量', pause: '暂停', resume: '恢复', rollbackKeys: '按配置项回滚' }
+const actions = { publish: '发布', expand: '扩量', pause: '暂停', resume: '恢复', rollbackKeys: '按配置项回滚', revoke: '撤销配置集', restore: '恢复发布' }
+// 已撤销配置集可以通过历史版本恢复，或编辑后重新发布；撤销操作本身不可重复执行。
+const actionOptions = computed(() => {
+  if (!selected.value?.REVOKED) {
+    const { restore, ...normal } = actions
+    return normal
+  }
+  const options = { publish: actions.publish }
+  if (Number(selected.value.LATEST) > 0) options.restore = actions.restore
+  return options
+})
 const visible = computed(() => dataSets.value.filter(s => s.dataSetId.includes(filter.value)))
 const waiting = computed(() => drafts.value.filter(d => d.state === 'SUBMITTED'))
 const createDialog=ref(null), newDataSetId=ref(''), createError=ref(''), creating=ref(false)
@@ -293,21 +308,23 @@ function makeField(field = { key: '', format: 'STRING', value: '' }) {
 }
 function edit(row, items) {
   editRows.value=[]; chosenIds.value=[]
-  editingField.value = null; stableFields.value = items
-  baseline.value = items.filter(f => f.key).map(f => ({...f})); comparison.value = null; remote.value = null
+  const revoked = !!row?.REVOKED
+  editingField.value = null; stableFields.value = revoked ? [] : items
+  // 已撤销配置集当前生效内容为空，历史快照只作为恢复草稿，避免误显示为已发布。
+  baseline.value = revoked ? [] : items.filter(f => f.key).map(f => ({...f})); comparison.value = null; remote.value = null
   selected.value = row; dataSetId.value = row?.dataSetId || ''; fields.value = items.map(makeField)
-  action.value = 'publish'
+  action.value = revoked && Number(row?.LATEST) > 0 ? 'restore' : 'publish'
   historyRevision.value = Number(row?.REVISION || 0)
   right.value = latestVersion.value; left.value = Math.max(0, right.value - 1)
   grayMode.value='all'; selectedIps.value=[]; currentIps.value=[]
-  percentage.value = 100; source.value = null; reason.value = ''
+  percentage.value = 100; source.value = revoked && Number(row?.LATEST) > 0 ? Number(row.LATEST) : null; reason.value = ''
 }
 async function select(row) {
   if (!row) { edit(null, []); return }
   const path = 'data-sets/' + encodeURIComponent(row.dataSetId)
   const [items, edits] = await Promise.all([row.LATEST ? request(path + '/versions/' + row.LATEST + '/fields') : [], request(path + '/edits')])
   const ips = row.CANDIDATE && row.PERCENTAGE === 0 ? await request(path+'/gray-ips/'+row.CANDIDATE) : []
-  const stable = row.CANDIDATE ? await request(path+'/versions/'+row.STABLE+'/fields') : items
+  const stable = row.REVOKED ? [] : row.CANDIDATE ? await request(path+'/versions/'+row.STABLE+'/fields') : items
   edit(row, items)
   editRows.value = edits
   const working = new Map(items.map(f => [f.key,f]))
@@ -363,9 +380,14 @@ async function previewRollback() {
 }
 async function submit(review) {
   if (editingField.value) return
+  if (action.value === 'revoke' && selected.value?.REVOKED) throw Error('配置集已撤销')
   const encodedDataSetId = encodeURIComponent(dataSetId.value)
-  const payload = { action: action.value, requestId: crypto.randomUUID(), reason: reason.value,
+  const actionName = action.value === 'restore' ? 'rollback' : action.value
+  const payload = { action: actionName, requestId: crypto.randomUUID(), reason: reason.value,
     expectedRevision: revision.value, percentage: ['publish','expand'].includes(action.value) && grayMode.value==='percent' ? percentage.value : 100, sourceVersion: source.value || 0 }
+  if (action.value === 'restore' && (!Number.isInteger(source.value) || source.value < 1 || source.value > Number(selected.value?.LATEST || 0))) {
+    throw Error('请选择有效的历史版本进行恢复')
+  }
   if (['publish','expand'].includes(action.value) && grayMode.value==='ip') {
     if (!selectedIps.value.length) throw Error('请至少勾选一个在线 IP')
     payload.grayIps = selectedIps.value
@@ -417,7 +439,7 @@ async function approve(draft) {
             <label>环境<select :value="workspace" :disabled="busy" @change="e=>{const next=e.target.value;e.target.value=workspace;switchWorkspace(next)}"><option v-for="scope in workspaceOptions.filter(s=>s.startsWith(application+'/'))" :key="scope" :value="scope" :disabled="!grants.includes(scope)">{{scope.split('/')[2]}}{{grants.includes(scope) ? '' : '（未授权）'}}</option></select></label>
           </div><section class="catalog"><div class="panel-title"><h2>配置集</h2><span>{{dataSets.length}}</span></div>
             <input v-model="filter" type="search" placeholder="搜索配置集" aria-label="搜索配置集">
-            <button v-for="row in visible" :key="row.dataSetId" :class="{chosen:selected?.dataSetId===row.dataSetId}" :disabled="busy" @click="canReplace() && run(() => select(row))">{{row.dataSetId}}<span>v{{row.LATEST}}</span></button>
+            <button v-for="row in visible" :key="row.dataSetId" :class="{chosen:selected?.dataSetId===row.dataSetId, revoked:row.REVOKED}" :disabled="busy" @click="canReplace() && run(() => select(row))">{{row.dataSetId}}<span>{{row.REVOKED ? '已撤销' : 'v'+row.LATEST}}</span></button>
             <small v-if="!visible.length">没有匹配的配置集</small>
             <button class="create" :disabled="busy" @click="openCreateDataSet">＋ 新建配置集</button>
           </section></aside>
@@ -438,7 +460,7 @@ async function approve(draft) {
           </dialog>
           <section class="panel">
             <div class="context-path">{{applicationLabel(application)}} <span>/</span> {{workspace.split('/')[2]}}</div>
-            <div class="titlebar"><div><h1>{{['机房切换','审批单'].includes(tab) ? tab : (dataSetId || '配置集')}}</h1><span v-if="selected && !['机房切换','审批单'].includes(tab)" class="version">v{{selected.LATEST}} · 修订 {{revision}}</span></div><button v-if="!['配置列表','实例列表','机房切换'].includes(tab)" :disabled="busy" @click="canReplace() && run(() => refresh(selected?.dataSetId))">↻ 刷新</button></div>
+            <div class="titlebar"><div><h1>{{['机房切换','审批单'].includes(tab) ? tab : (dataSetId || '配置集')}}</h1><span v-if="selected && !['机房切换','审批单'].includes(tab)" class="version">v{{selected.LATEST}} · 修订 {{revision}}<b v-if="selected.REVOKED" class="revoked-badge">已撤销</b></span></div><button v-if="!['配置列表','实例列表','机房切换'].includes(tab)" :disabled="busy" @click="canReplace() && run(() => refresh(selected?.dataSetId))">↻ 刷新</button></div>
             <div class="surface"><nav aria-label="配置工作区视图"><button v-for="item in tabs" :key="item" :class="{active:tab===item}" :disabled="!connected || busy" @click="tab=item">{{ item }}<small v-if="item==='审批单' && waiting.length">{{ waiting.length }}</small></button></nav>            <p v-if="tab==='配置列表' && !selected" class="empty">当前环境暂无配置集，请点击「新建配置集」。</p>
             <form v-else-if="tab==='配置列表'" @submit.prevent="confirmRelease">
               <fieldset :disabled="busy">
@@ -451,6 +473,7 @@ async function approve(draft) {
                   <button type="button" @click="openRelease(true)">提交审批</button>
                   <button type="button" class="publish-button" @click="openRelease(false)">去发布 <b v-if="chosenIds.length">{{chosenIds.length}}</b></button>
                   <button type="button" :disabled="latestVersion===0" @click="tab='发布记录'; run(() => compareVersions(left,right))">版本对比</button>
+                  <button type="button" v-if="!selected.REVOKED" class="danger-button" @click="openRevoke">撤销配置集</button>
                 </div>
               </div>
               <div class="editor-scroll"><table class="config-list"><thead><tr>
@@ -512,7 +535,15 @@ async function approve(draft) {
                 <h2>{{reviewMode ? '提交审批' : '发布确认'}}</h2>
                 <FieldDiff v-if="action==='publish' && selectedChanges.length" :changes="selectedChanges" before="已发布" after="本次发布"/>
                 <p v-if="action==='publish' && !selectedChanges.length">请返回配置列表勾选待发布的变更。</p>
-              <section class="release"><div class="release-head"><h3>发布设置</h3><label>操作<select v-model="action" :disabled="!!editingField"><option v-for="(label,id) in actions" :key="id" :value="id">{{label}}</option></select></label></div>
+              <section class="release"><div class="release-head"><h3>发布设置</h3><label>操作<select v-model="action" :disabled="!!editingField"><option v-for="(label,id) in actionOptions" :key="id" :value="id">{{label}}</option></select></label></div>
+              <section v-if="action==='revoke'">
+                <p>撤销后该配置集的生效配置将清空，所有在线客户端会收到墓碑并删除本地快照；离线客户端重启后也会拒绝旧缓存。</p>
+                <p>需要恢复时，可在撤销后选择历史版本执行「恢复发布」。</p>
+              </section>
+              <section v-if="action==='restore'">
+                <p>当前配置集已撤销。恢复发布会将所选历史快照复制为新版本，并重新下发到所有客户端。</p>
+                <label>恢复来源版本<input v-model.number="source" type="number" min="1" :max="selected.LATEST" required></label>
+              </section>
               <section v-if="['publish','expand'].includes(action)" class="gray-box"><h3>灰度</h3>
                 <p v-if="selected?.CANDIDATE">当前灰度 v{{selected.CANDIDATE}} · {{currentIps.length ? currentIps.join('，') : selected.PERCENTAGE+'%'}}</p>
                 <div class="gray-modes"><label v-for="mode in [['all','全量发布'],['percent','按百分比'],['ip','自定义 IP']]" :key="mode[0]"><input type="radio" v-model="grayMode" :value="mode[0]" :disabled="!selected?.STABLE && mode[0]!=='all'">{{mode[1]}}</label></div>
@@ -535,13 +566,13 @@ async function approve(draft) {
               <label>变更原因<input v-model.trim="reason" required maxlength="512" placeholder="填写本次操作的原因"></label>
               </section><p v-if="error" class="bad" role="alert">{{error}}</p>
                 <footer><button type="button" @click="releaseDialog.close()">返回列表</button>
-                <button class="primary" :disabled="needsIp || (action==='publish' && !selectedChanges.length) || (action==='rollbackKeys' && !rollbackKeys.length)">{{reviewMode ? '确认提交审批' : '确认'+actions[action]}}</button></footer>
+                <button class="primary" :disabled="needsIp || (action==='publish' && !selectedChanges.length) || (action==='rollbackKeys' && !rollbackKeys.length) || (action==='restore' && (!Number.isInteger(source) || source<1 || source>selected.LATEST))">{{reviewMode ? '确认提交审批' : '确认'+actions[action]}}</button></footer>
               </dialog>
               </fieldset>
             </form>
             <SiteFailover v-else-if="tab==='机房切换'" :key="workspace" :scope="workspace" :request="request"/>
             <template v-else-if="tab==='实例列表'">
-              <ApplicationInstances v-if="selected" :key="workspace+'/'+selected.dataSetId" :data-set-id="selected.dataSetId" :request="request"/>
+              <ApplicationInstances v-if="selected" :key="workspace+'/'+selected.dataSetId" :data-set-id="selected.dataSetId" :revoked="!!selected.REVOKED" :request="request"/>
               <p v-else class="empty">请选择已发布的配置集</p>
             </template>
             <template v-else-if="tab==='审批单'"><p class="empty" v-if="!waiting.length">暂无待审批命令</p><details v-for="draft in waiting" :key="draft.id"><summary>{{draft.dataSetId}} · {{draft.id}}</summary><pre>{{JSON.stringify(JSON.parse(draft.command), null, 2)}}</pre><p v-if="draft.submittedByMe">你提交了这张审批单，需由同一工作空间的另一位管理员批准。</p><button :disabled="busy || draft.submittedByMe" @click="run(() => approve(draft))">批准并执行</button></details></template>

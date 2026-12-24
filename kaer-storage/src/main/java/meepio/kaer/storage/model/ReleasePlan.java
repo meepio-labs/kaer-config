@@ -14,4 +14,6 @@ public class ReleasePlan {
     public int percentage;
     /** 暂停时禁止扩量，已命中的实例继续读取候选内容。 */
     public boolean paused;
+    /** 配置集是否处于撤销状态；撤销后所有实例收到空配置墓碑。 */
+    public boolean revoked;
 }
