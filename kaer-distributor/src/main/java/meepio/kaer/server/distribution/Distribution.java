@@ -60,6 +60,12 @@ public class Distribution implements ServerInterceptor {
     private static final Context.Key<String> CLIENT_IP = Context.key("client-ip");
     /** 实例名对应的 gRPC 请求头。 */
     private static final Metadata.Key<String> INSTANCE_HEADER = Metadata.Key.of("kaer-instance", Metadata.ASCII_STRING_MARSHALLER);
+    /** 客户端声明可接受消息编码的 gRPC 请求头，用于判断客户端是否支持 Gzip。 */
+    private static final Metadata.Key<String> ACCEPT_ENCODING_HEADER = Metadata.Key.of("grpc-accept-encoding", Metadata.ASCII_STRING_MARSHALLER);
+    /** 当前调用是否声明支持 Gzip 解码，避免向旧客户端强制下发其无法解析的压缩消息。 */
+    private static final Context.Key<Boolean> ACCEPTS_GZIP = Context.key("accepts-gzip");
+    /** gRPC 内置的 Gzip 压缩器名称。 */
+    private static final String GZIP = "gzip";
 
     /** 本机仍在服务的订阅流，用于定向刷新订阅索引和全量核对。 */
     private final Set<Watch> watches = ConcurrentHashMap.newKeySet();
@@ -155,6 +161,10 @@ public class Distribution implements ServerInterceptor {
     @Value("${kaer.grpc.key:}") String key;
     /** 强制要求 gRPC 启用 TLS。生产环境应开启，避免未配证书时静默退化为明文。 */
     @Value("${kaer.grpc.require-tls:false}") boolean requireTls;
+    /** 是否对较大的 GetSnapshot 响应启用 Gzip 压缩。 */
+    @Value("${kaer.distribution.compression.enabled:true}") boolean compressionEnabled = true;
+    /** 触发压缩的正文最小字节数，避免对极小快照做无效压缩。 */
+    @Value("${kaer.distribution.compression.min-bytes:1024}") int compressionMinBytes = 1024;
     /** 用于获取实际绑定端口和关闭监听的服务实例。 */
     private Server server;
 
@@ -268,8 +278,24 @@ public class Distribution implements ServerInterceptor {
         InetSocketAddress peer = remote instanceof InetSocketAddress ? (InetSocketAddress) remote : null;
         String ip = peer != null && peer.getAddress() != null
                 ? peer.getAddress().getHostAddress().split("%", 2)[0] : "";
-        return Contexts.interceptCall(Context.current().withValues(SCOPE, scope, INSTANCE, instance, CLIENT_IP, ip),
+        // 读取客户端声明的可接受编码，后续 GetSnapshot 只在客户端支持 gzip 时显式请求压缩。
+        boolean acceptsGzip = acceptsGzip(headers);
+        return Contexts.interceptCall(Context.current().withValues(SCOPE, scope, INSTANCE, instance, CLIENT_IP, ip,
+                        ACCEPTS_GZIP, acceptsGzip),
                 call, headers, next);
+    }
+
+    /** 判断客户端是否在 grpc-accept-encoding 中声明支持 gzip。 */
+    private static boolean acceptsGzip(Metadata headers) {
+        Iterable<String> values = headers.getAll(ACCEPT_ENCODING_HEADER);
+        if (values == null) return false;
+        for (String value : values) {
+            if (value == null) continue;
+            for (String token : value.split(",")) {
+                if (GZIP.equalsIgnoreCase(token.trim())) return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -296,6 +322,17 @@ public class Distribution implements ServerInterceptor {
                 return;
             }
             byte[] content = snapshots.content(scope, current.getDataSetId(), current.getVersion());
+            // 仅对超过阈值且客户端支持 gzip 的响应请求压缩，旧客户端或小正文保持 identity 编码。
+            boolean compress = compressionEnabled && content.length >= compressionMinBytes
+                    && Boolean.TRUE.equals(ACCEPTS_GZIP.get()) && out instanceof ServerCallStreamObserver;
+            if (compress) {
+                @SuppressWarnings("unchecked")
+                ServerCallStreamObserver<Wire.Snapshot> observer = (ServerCallStreamObserver<Wire.Snapshot>) out;
+                observer.setCompression(GZIP);
+                metrics.snapshotCompressed();
+            } else {
+                metrics.snapshotCompressionBypassed();
+            }
             out.onNext(Wire.Snapshot.newBuilder().setTarget(current)
                     .setContent(ByteString.copyFrom(content)).build());
             out.onCompleted();
