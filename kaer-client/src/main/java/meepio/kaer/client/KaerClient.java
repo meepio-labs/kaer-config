@@ -19,8 +19,9 @@ import java.util.logging.Logger;
  *
  * <p>一个客户端通过一条双向 Watch 流订阅多个配置集。Watch 回调、目标判定和快照安装统一
  * 由单线程事件循环串行处理；网络快照拉取在独立的有界线程池中并发执行，完成后再回到事件
- * 循环校验并切换快照，本地缓存写入由独立执行器异步完成。因此单个慢拉取或慢磁盘不会阻塞
- * 其他配置集，同时同一配置集和连接代次内的状态变更仍保持顺序。</p>
+ * 循环校验并切换快照；本地缓存写入由独立执行器异步完成，启动降级的缓存读取也在专用线程
+ * 执行，解析与安装仍回到事件循环。因此单个慢拉取或慢磁盘不会阻塞其他配置集，同时同一配置集
+ * 和连接代次内的状态变更仍保持顺序。</p>
  */
 public final class KaerClient implements AutoCloseable {
     private static final Logger LOG = Logger.getLogger(KaerClient.class.getName());
@@ -36,6 +37,10 @@ public final class KaerClient implements AutoCloseable {
     /** 串行处理目标判定、拉取结果校验和快照安装；网络拉取、缓存落盘、业务通知与心跳分别使用独立线程资源。 */
     private final ScheduledExecutorService loop = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r,"kaer-watch"); t.setDaemon(true); return t;
+    });
+    /** 启动超时的本地缓存读取线程；只执行磁盘读取，解析和快照安装仍回到 Watch 事件循环保持顺序。 */
+    private final ExecutorService cacheReads = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "kaer-cache-recovery"); t.setDaemon(true); return t;
     });
     /** 独立快照拉取线程池，只执行 GetSnapshot 网络调用，不直接读写订阅状态。 */
     private final ExecutorService fetches = Executors.newFixedThreadPool(FETCH_WORKERS, new ThreadFactory() {
@@ -317,28 +322,61 @@ public final class KaerClient implements AutoCloseable {
         try {
             ready.get(timeoutMillis,TimeUnit.MILLISECONDS);
         } catch (TimeoutException timeout) {
-            // 把降级读取排在同一应用线程上，排队期间已从网络恢复的集可直接跳过。
             if (maxCacheAgeMillis == 0 || (lastFailure != Status.Code.UNAVAILABLE
                     && lastFailure != Status.Code.DEADLINE_EXCEEDED)) throw timeout;
-            Future<?> fallback=loop.submit(()->{
-                if (active.keySet().containsAll(requiredDataSetIds)) return;
-                if (lastFailure!=Status.Code.UNAVAILABLE && lastFailure!=Status.Code.DEADLINE_EXCEEDED)
-                    throw new IllegalStateException("required configuration unavailable");
-                for (String dataSetId:requiredDataSetIds) {
-                    if (active.containsKey(dataSetId)) continue;
-                    try {
-                        apply(cache.read(dataSetId, maxCacheAgeMillis), true);
-                    } catch (IOException failure) {
-                        loadFailed(dataSetId, failure instanceof SnapshotCache.RevokedException
-                                ? "CACHE_REVOKED" : "CACHE_REJECTED");
-                        throw new IllegalStateException("cannot recover " + dataSetId, failure);
-                    }
-                }
-                ready.complete(null);
-            });
-            fallback.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+            // 磁盘读取放在独立线程，避免损坏或慢盘阻塞 Watch 事件循环；解析、业务回调与状态安装仍回到事件循环串行执行。
+            Future<List<Wire.Snapshot>> read = cacheReads.submit(() -> readRequiredCache(maxCacheAgeMillis));
+            List<Wire.Snapshot> cached = read.get(remainingMillis(deadline), TimeUnit.MILLISECONDS);
+            Future<?> fallback = loop.submit(() -> installCachedRequired(cached));
+            fallback.get(remainingMillis(deadline), TimeUnit.MILLISECONDS);
             ready.get();
         }
+    }
+
+    /** 在缓存读取线程内读取缺失的必需集快照；不修改快照视图，失败时只记录健康错误。 */
+    private List<Wire.Snapshot> readRequiredCache(long maxCacheAgeMillis) {
+        if (closed || active.keySet().containsAll(requiredDataSetIds)) return Collections.emptyList();
+        if (lastFailure != Status.Code.UNAVAILABLE && lastFailure != Status.Code.DEADLINE_EXCEEDED)
+            throw new IllegalStateException("required configuration unavailable");
+        List<Wire.Snapshot> cached = new ArrayList<>();
+        for (String dataSetId : requiredDataSetIds) {
+            if (active.containsKey(dataSetId)) continue;
+            try {
+                cached.add(cache.read(dataSetId, maxCacheAgeMillis));
+            } catch (IOException failure) {
+                loadFailed(dataSetId, failure instanceof SnapshotCache.RevokedException
+                        ? "CACHE_REVOKED" : "CACHE_REJECTED");
+                throw new IllegalStateException("cannot recover " + dataSetId, failure);
+            }
+        }
+        return cached;
+    }
+
+    /** 在 Watch 事件循环内安装已读取的缓存快照；读取期间已从网络恢复的集群直接跳过，避免旧缓存覆盖新快照。 */
+    private void installCachedRequired(List<Wire.Snapshot> cached) {
+        if (active.keySet().containsAll(requiredDataSetIds)) return;
+        if (lastFailure != Status.Code.UNAVAILABLE && lastFailure != Status.Code.DEADLINE_EXCEEDED)
+            throw new IllegalStateException("required configuration unavailable");
+        for (Wire.Snapshot snapshot : cached) {
+            String dataSetId = snapshot.getTarget().getDataSetId();
+            if (active.containsKey(dataSetId)) continue;
+            try {
+                apply(snapshot, true);
+            } catch (IOException failure) {
+                loadFailed(dataSetId, failure instanceof SnapshotCache.RevokedException
+                        ? "CACHE_REVOKED" : "CACHE_REJECTED");
+                throw new IllegalStateException("cannot recover " + dataSetId, failure);
+            }
+        }
+        ready.complete(null);
+    }
+
+    /** 计算降级步骤的剩余等待时间，预算耗尽时按超时处理。 */
+    private static long remainingMillis(long deadlineNanos) throws TimeoutException {
+        long remaining = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
+        if (remaining <= 0) throw new TimeoutException();
+        return remaining;
     }
     private synchronized void markLoadTimeouts() {
         for (Progress p : progress.values()) {
@@ -924,6 +962,7 @@ public final class KaerClient implements AutoCloseable {
         loop.shutdownNow();
         if (previous != null) previous.shutdownNow();
         fetches.shutdownNow();
+        cacheReads.shutdownNow();
         cacheWriter.close();
         notifications.close();
         objectBindings.close();
