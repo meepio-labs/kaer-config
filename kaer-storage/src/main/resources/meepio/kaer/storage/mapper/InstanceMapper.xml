@@ -3,11 +3,12 @@
 <mapper namespace="meepio.kaer.storage.mapper.InstanceMapper">
   <select id="lastSequence" resultType="long">SELECT seq FROM instance_report WHERE scope=#{scope} AND name=#{dataSetId} AND instance=#{instance} AND boot=#{boot} FOR UPDATE</select>
   <sql id="columns"> client_ip AS CLIENT_IP, instance AS INSTANCE, boot AS BOOT, revision AS REVISION, fetched AS FETCHED, applied AS APPLIED, error AS ERROR, seen AS SEEN,
-    notified AS NOTIFIED, notify_error AS NOTIFY_ERROR, notify_failed_version AS NOTIFY_FAILED_VERSION, load_state AS LOAD_STATE, notification_pending AS NOTIFICATION_PENDING
+    connected AS CONNECTED, notified AS NOTIFIED, notify_error AS NOTIFY_ERROR, notify_failed_version AS NOTIFY_FAILED_VERSION, load_state AS LOAD_STATE, notification_pending AS NOTIFICATION_PENDING
   </sql>
   <select id="activeReports" resultType="map">
     SELECT <include refid="columns"/> FROM instance_report
     WHERE scope=#{scope} AND name=#{dataSetId}
+      AND connected=true
       AND seen &gt;= TIMESTAMPADD(SECOND, -#{windowSeconds}, CURRENT_TIMESTAMP)
     ORDER BY seen DESC
   </select>
@@ -15,25 +16,27 @@
   <select id="activeVersions" resultType="map">
     SELECT client_ip AS IP, MIN(applied) AS MIN_APPLIED, MAX(applied) AS MAX_APPLIED
     FROM instance_report WHERE scope=#{scope} AND name=#{dataSetId}
+      AND connected=true
       AND seen &gt;= TIMESTAMPADD(SECOND,-#{windowSeconds},CURRENT_TIMESTAMP)
       AND client_ip IN <foreach collection="ips" item="ip" open="(" separator="," close=")">#{ip}</foreach>
     GROUP BY client_ip
   </select>
   <select id="sessionsAtIp" resultType="map">
-    SELECT <include refid="columns"/>, CASE WHEN seen &gt;= TIMESTAMPADD(SECOND,-#{windowSeconds},CURRENT_TIMESTAMP)
+    SELECT <include refid="columns"/>, CASE WHEN connected=true AND seen &gt;= TIMESTAMPADD(SECOND,-#{windowSeconds},CURRENT_TIMESTAMP)
       THEN 'ONLINE' ELSE 'OFFLINE' END AS STATUS
     FROM instance_report WHERE scope=#{scope} AND name=#{dataSetId} AND client_ip=#{ip}
     ORDER BY seen DESC, instance DESC, boot DESC LIMIT 21 OFFSET #{offset}
   </select>
   <select id="onlineIps" resultType="string">
     SELECT DISTINCT client_ip FROM instance_report WHERE scope=#{scope} AND name=#{dataSetId}
+      AND connected=true
       AND seen &gt;= TIMESTAMPADD(SECOND, -#{windowSeconds}, CURRENT_TIMESTAMP)
       AND client_ip IS NOT NULL AND client_ip &lt;&gt; '' ORDER BY client_ip
   </select>
   <select id="offlineReports" resultType="map">
     SELECT <include refid="columns"/> FROM instance_report
     WHERE scope=#{scope} AND name=#{dataSetId}
-      AND seen &lt; TIMESTAMPADD(SECOND, -#{windowSeconds}, CURRENT_TIMESTAMP)
+      AND (connected=false OR seen &lt; TIMESTAMPADD(SECOND, -#{windowSeconds}, CURRENT_TIMESTAMP))
     ORDER BY seen DESC, instance DESC, boot DESC LIMIT 50 OFFSET #{offset}
   </select>
   <delete id="purgeExpired">
@@ -45,6 +48,7 @@
   <update id="heartbeat">
     UPDATE instance_report SET seen=CURRENT_TIMESTAMP, seq=#{sequence}
     WHERE scope=#{scope} AND name=#{dataSetId} AND instance=#{instance} AND boot=#{boot}
+      AND connected=true
       AND seq &lt; #{sequence}
       AND applied=#{applied} AND revision=#{revision} AND fetched=#{fetched}
       AND error=#{error}
@@ -59,10 +63,11 @@
   <!-- seq must be assigned last: each preceding assignment compares against the stored sequence. -->
   <update id="report" databaseId="MySQL">
     INSERT INTO instance_report(scope,name,instance,boot,applied,revision,fetched,seq,error,seen,client_ip,
-      notified, notify_error, notify_failed_version, load_state, notification_pending)
+      connected, notified, notify_error, notify_failed_version, load_state, notification_pending)
     VALUES(#{scope},#{dataSetId},#{instance},#{boot},#{applied},#{revision},#{fetched},#{sequence},#{error},CURRENT_TIMESTAMP,#{clientIp},
-      #{notified}, #{notifyError}, #{notifyFailedVersion}, #{loadState}, #{notificationPending,jdbcType=BOOLEAN})
+      TRUE, #{notified}, #{notifyError}, #{notifyFailedVersion}, #{loadState}, #{notificationPending,jdbcType=BOOLEAN})
     ON DUPLICATE KEY UPDATE
+      connected=IF(seq &lt; #{sequence},TRUE,connected),
       applied=IF(seq &lt; #{sequence},#{applied},applied), revision=IF(seq &lt; #{sequence},#{revision},revision),
       fetched=IF(seq &lt; #{sequence},#{fetched},fetched), error=IF(seq &lt; #{sequence},#{error},error),
       notified=IF(seq &lt; #{sequence},#{notified},notified),
@@ -74,14 +79,21 @@
   </update>
   <update id="report">
     MERGE INTO instance_report r USING
-      (VALUES(#{scope},#{dataSetId},#{instance},#{boot},#{applied},#{revision},#{fetched},#{sequence},#{error},#{clientIp},
-        #{notified}, #{notifyError}, #{notifyFailedVersion}, #{loadState}, #{notificationPending,jdbcType=BOOLEAN})) v(sc,n,i,b,a,rev,f,s,e,ip,
+      (VALUES(#{scope},#{dataSetId},#{instance},#{boot},#{applied},#{revision},#{fetched},#{sequence},#{error},#{clientIp},TRUE,
+        #{notified}, #{notifyError}, #{notifyFailedVersion}, #{loadState}, #{notificationPending,jdbcType=BOOLEAN})) v(sc,n,i,b,a,rev,f,s,e,ip,connected,
         notified, notify_error, notify_failed_version, load_state, notification_pending)
     ON r.scope=v.sc AND r.name=v.n AND r.instance=v.i AND r.boot=v.b
-    WHEN MATCHED AND r.seq&lt;v.s THEN UPDATE SET applied=v.a,revision=v.rev,fetched=v.f,seq=v.s,error=v.e,client_ip=v.ip,seen=CURRENT_TIMESTAMP,
+    WHEN MATCHED AND r.seq&lt;v.s THEN UPDATE SET applied=v.a,revision=v.rev,fetched=v.f,seq=v.s,error=v.e,client_ip=v.ip,connected=true,seen=CURRENT_TIMESTAMP,
       notified=v.notified, notify_error=v.notify_error, notify_failed_version=v.notify_failed_version, load_state=v.load_state, notification_pending=v.notification_pending
     WHEN NOT MATCHED THEN INSERT (scope,name,instance,boot,applied,revision,fetched,seq,error,seen,client_ip,
-      notified, notify_error, notify_failed_version, load_state, notification_pending) VALUES(v.sc,v.n,v.i,v.b,v.a,v.rev,v.f,v.s,v.e,CURRENT_TIMESTAMP,v.ip,
-      v.notified, v.notify_error, v.notify_failed_version, v.load_state, v.notification_pending)
+      connected, notified, notify_error, notify_failed_version, load_state, notification_pending) VALUES(v.sc,v.n,v.i,v.b,v.a,v.rev,v.f,v.s,v.e,CURRENT_TIMESTAMP,v.ip,
+      TRUE, v.notified, v.notify_error, v.notify_failed_version, v.load_state, v.notification_pending)
+  </update>
+
+  <!-- 仅当当前会话仍是关闭连接观察到的序号时才标记断开，防止旧连接关闭覆盖同 boot 新连接的在线状态。 -->
+  <update id="markDisconnected">
+    UPDATE instance_report SET connected=false
+    WHERE scope=#{scope} AND name=#{dataSetId} AND instance=#{instance} AND boot=#{boot}
+      AND connected=true AND seq &lt;= #{sequence}
   </update>
 </mapper>

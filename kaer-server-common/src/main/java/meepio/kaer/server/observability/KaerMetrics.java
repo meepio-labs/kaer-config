@@ -162,6 +162,16 @@ public class KaerMetrics {
     private final Counter instanceScanTruncated;
     /** 过期实例离线扫描任务异常次数。 */
     private final Counter instanceScanFailures;
+    /** Watch 关闭后执行的快速下线任务次数。 */
+    private final Counter presenceDisconnects;
+    /** 快速下线成功把地址从在线切换为离线的次数。 */
+    private final Counter presenceDisconnectOffline;
+    /** 快速下线时因同一 IP 仍有其他活跃连接会话而保留在线状态的次数。 */
+    private final Counter presenceDisconnectSkipped;
+    /** 快速下线任务执行异常次数。 */
+    private final Counter presenceDisconnectFailures;
+    /** 快速下线队列已满导致无法调度的次数。 */
+    private final Counter presenceDisconnectRejected;
     /** 因序号不递增而跳过的历史或重复报告数。 */
     private final Counter reportDuplicates;
     /** 因站点代次不一致而跳过的旧代次报告数。 */
@@ -251,6 +261,11 @@ public class KaerMetrics {
         instanceScanOffline = counter(registry, "kaer.instance.presence.scan.offline", "过期实例离线扫描成功置为离线的地址数");
         instanceScanTruncated = counter(registry, "kaer.instance.presence.scan.truncated", "过期实例离线扫描达到单轮批次数上限的次数");
         instanceScanFailures = counter(registry, "kaer.instance.presence.scan.failures", "过期实例离线扫描任务异常次数");
+        presenceDisconnects = counter(registry, "kaer.instance.presence.disconnects", "Watch 关闭后执行的快速下线任务次数");
+        presenceDisconnectOffline = counter(registry, "kaer.instance.presence.disconnects.offline", "快速下线成功将地址从在线置为离线的次数");
+        presenceDisconnectSkipped = counter(registry, "kaer.instance.presence.disconnects.skipped", "快速下线时因仍有其他活跃连接而保留在线状态的次数");
+        presenceDisconnectFailures = counter(registry, "kaer.instance.presence.disconnects.failures", "快速下线任务执行失败次数");
+        presenceDisconnectRejected = counter(registry, "kaer.instance.presence.disconnects.rejected", "快速下线队列已满导致无法调度的次数");
         reportDuplicates = counter(registry, "kaer.instance.reports.duplicates", "被序号校验跳过的重复报告数");
         reportStaleGenerations = counter(registry, "kaer.instance.reports.stale.generations", "被站点代次校验跳过的报告数");
         replicationSyncs = counter(registry, "kaer.replication.syncs", "副本同步成功轮次");
@@ -469,6 +484,16 @@ public class KaerMetrics {
     public void instanceScanTruncated() { instanceScanTruncated.increment(); }
     /** 过期实例离线扫描发生异常。 */
     public void instanceScanFailed() { instanceScanFailures.increment(); }
+    /** Watch 关闭后开始执行一次快速下线任务。 */
+    public void presenceDisconnectAttempted() { presenceDisconnects.increment(); }
+    /** 快速下线成功把一批地址从在线置为离线。 */
+    public void presenceDisconnectOffline(int count) { if (count > 0) presenceDisconnectOffline.increment(count); }
+    /** 快速下线检查后仍有其他活跃会话，保留地址在线。 */
+    public void presenceDisconnectSkipped(int count) { if (count > 0) presenceDisconnectSkipped.increment(count); }
+    /** 快速下线任务执行失败。 */
+    public void presenceDisconnectFailed() { presenceDisconnectFailures.increment(); }
+    /** 快速下线队列已满，任务被拒绝执行。 */
+    public void presenceDisconnectRejected() { presenceDisconnectRejected.increment(); }
     /** 序号未前进，跳过重复或过期报告。 */
     public void reportDuplicate() { reportDuplicates.increment(); }
     /** 站点代次不一致，跳过旧代次报告。 */

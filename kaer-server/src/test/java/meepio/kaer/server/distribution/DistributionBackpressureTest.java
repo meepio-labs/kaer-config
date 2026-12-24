@@ -528,6 +528,47 @@ public class DistributionBackpressureTest {
         }
     }
 
+    /** Watch 正常关闭后应立即释放实例会话与地址在线状态，无需等待活跃窗口超时扫描。 */
+    @Test public void watchCloseMarksSessionAndAddressOfflineImmediately() throws Exception {
+        String token = UUID.randomUUID().toString();
+        try (ConfigurableApplicationContext ctx = startContext(token,
+                "--kaer.distribution.watch-idle-ms=600000")) {
+            Distribution distribution = ctx.getBean(Distribution.class);
+            MeterRegistry registry = ctx.getBean(MeterRegistry.class);
+            JdbcTemplate db = ctx.getBean(JdbcTemplate.class);
+            String instance = "instance-fast-offline";
+            String ip = "127.0.0.5";
+            String dataSetId = "fast-offline";
+
+            ControlledObserver observer = new ControlledObserver(true);
+            StreamObserver<Wire.ClientReport> upstream = openWatch(distribution, instance, ip, observer);
+            subscribe(upstream, instance, dataSetId);
+            waitUntil(() -> db.queryForObject(
+                    "SELECT COUNT(*) FROM instance_report WHERE instance=? AND connected=true",
+                    Integer.class, instance) == 1);
+            waitUntil(() -> Boolean.TRUE.equals(db.queryForObject(
+                    "SELECT online FROM subscription_ip WHERE scope=? AND name=? AND ip=?",
+                    Boolean.class, SCOPE, dataSetId, ip)));
+
+            double offlineBefore = registry.get("kaer.instance.presence.disconnects.offline").counter().count();
+            upstream.onCompleted();
+            waitUntil(() -> registry.get("kaer.instance.presence.disconnects.offline").counter().count()
+                    >= offlineBefore + 1.0);
+
+            assertEquals(Boolean.FALSE, db.queryForObject(
+                    "SELECT connected FROM instance_report WHERE instance=? AND name=?",
+                    Boolean.class, instance, dataSetId));
+            assertEquals(Boolean.FALSE, db.queryForObject(
+                    "SELECT online FROM subscription_ip WHERE scope=? AND name=? AND ip=?",
+                    Boolean.class, SCOPE, dataSetId, ip));
+            assertEquals(Integer.valueOf(1), db.queryForObject(
+                    "SELECT COUNT(*) FROM subscription_ip_event WHERE scope=? AND name=? AND ip=? "
+                            + "AND event_type='OFFLINE' AND reason='DISCONNECT'",
+                    Integer.class, SCOPE, dataSetId, ip));
+            assertEquals(0.0, registry.get("kaer.distribution.active.watches").gauge().value(), 0.0);
+        }
+    }
+
     /** 轮询等待条件成立，统一使用五秒上限避免故障测试永久挂起。 */
     private static void waitUntil(BooleanSupplier condition) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);

@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS instance_report (
  scope VARCHAR(256) NOT NULL, name VARCHAR(128) NOT NULL, instance VARCHAR(128) NOT NULL,
  boot VARCHAR(128) NOT NULL, applied BIGINT NOT NULL, revision BIGINT NOT NULL,
  fetched BIGINT NOT NULL, seq BIGINT NOT NULL, error VARCHAR(256) NOT NULL, seen TIMESTAMP NOT NULL, client_ip VARCHAR(64),
+ connected BOOLEAN NOT NULL DEFAULT TRUE,
  notified BIGINT NOT NULL DEFAULT 0,
  notify_error VARCHAR(256) NOT NULL DEFAULT '',
  notify_failed_version BIGINT NOT NULL DEFAULT 0,
@@ -61,6 +62,7 @@ ALTER TABLE instance_report ADD COLUMN IF NOT EXISTS notify_failed_version BIGIN
 ALTER TABLE instance_report ADD COLUMN IF NOT EXISTS load_state VARCHAR(24) NOT NULL DEFAULT '';
 ALTER TABLE instance_report ADD COLUMN IF NOT EXISTS notification_pending BOOLEAN;
 ALTER TABLE instance_report ADD COLUMN IF NOT EXISTS client_ip VARCHAR(64);
+ALTER TABLE instance_report ADD COLUMN IF NOT EXISTS connected BOOLEAN NOT NULL DEFAULT TRUE;
 
 CREATE INDEX IF NOT EXISTS idx_instance_report_seen ON instance_report (scope,name,seen);
 CREATE INDEX IF NOT EXISTS idx_instance_expiry ON instance_report (seen);

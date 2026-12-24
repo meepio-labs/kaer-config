@@ -100,6 +100,37 @@ public class PresenceService {
         ips.touch(scope,dataSetId,ip,applied);
     }
 
+    /**
+     * 处理 Watch 连接关闭后的快速下线。
+     *
+     * <p>先按关闭连接观察到的序号把对应实例会话标记为不再由连接持有，再在不存在其他活跃连接会话时
+     * 把 subscription_ip 从在线切换为离线。序号条件保证旧连接关闭不会覆盖同 boot 重连后已经上报
+     * 更高序号的新连接；地址条件更新保证同一 IP 上仍有其他会话或由其他分发节点持有的会话时不会被误下线。</p>
+     */
+    @Transactional
+    public void disconnect(String scope, String clientIp, String instance, String boot, long sequence,
+                           java.util.Collection<String> dataSetIds) {
+        if (dataSetIds == null || dataSetIds.isEmpty()) return;
+        metrics.presenceDisconnectAttempted();
+        boolean known = clientIp != null && !clientIp.isEmpty();
+        int offline = 0;
+        int retained = 0;
+        // 与 report 相同的排序顺序更新会话行与地址行，避免多个连接关闭和上报互相死锁。
+        for (String dataSetId : new java.util.TreeSet<>(dataSetIds)) {
+            sessions.markDisconnected(scope, dataSetId, instance, boot, sequence);
+            if (!known) continue;
+            if (ips.expireIfNoActiveSession(scope, dataSetId, clientIp, retention.activeSeconds()) > 0) {
+                ips.log(scope, dataSetId, clientIp, "OFFLINE", "DISCONNECT");
+                offline++;
+            } else if (ips.isOnline(scope, dataSetId, clientIp) > 0) {
+                // 同一 IP 仍有其他连接持有该配置集的活跃会话，保留在线状态，等待该会话关闭或超时。
+                retained++;
+            }
+        }
+        if (offline > 0) metrics.presenceDisconnectOffline(offline);
+        if (retained > 0) metrics.presenceDisconnectSkipped(retained);
+    }
+
     /** 删除与事件写入同一事务。若心跳已恢复在线，条件更新失败，由控制台重新读取状态。 */
     @Transactional
     public boolean deleteOffline(String scope, String dataSetId, String ip) {

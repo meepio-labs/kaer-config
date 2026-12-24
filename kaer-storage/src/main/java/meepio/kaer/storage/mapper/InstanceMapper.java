@@ -41,4 +41,13 @@ public interface InstanceMapper {
 
     /** 同一 boot 下仅接受更大 sequence，旧包和重复包无法覆盖新报告；新 boot 单独建行。 */
     void report(InstanceReportRow report);
+
+    /**
+     * 将同一会话当前仍由连接持有的行标记为已断开。
+     *
+     * <p>只有存储序号不大于关闭连接观察到的序号时才更新，避免旧连接关闭时把同 boot 重连后
+     * 已上报更高序号的新连接误标记为断开。</p>
+     */
+    int markDisconnected(@Param("scope") String scope, @Param("dataSetId") String dataSetId,
+            @Param("instance") String instance, @Param("boot") String boot, @Param("sequence") long sequence);
 }
