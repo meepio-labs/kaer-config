@@ -1,0 +1,42 @@
+README.md
+  h_3407f4a8b1f0e2 392,439
+config/observability/alerts.yml
+  h_3407f4a8b1f0e2 119-136
+config/observability/grafana-dashboard.json
+  h_3407f4a8b1f0e2 761-762,824-843
+docs/架构设计.md
+  h_3407f4a8b1f0e2 327,430,432
+kaer-distributor/src/main/java/meepio/kaer/server/instance/PresenceMaintenance.java
+  h_3407f4a8b1f0e2 3,5-7,11-13,19,28-29,36-41,43-53,57-59,63,65-67,69-70,72-98
+kaer-distributor/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 37-44
+kaer-server-common/src/main/java/meepio/kaer/server/instance/PresenceService.java
+  h_3407f4a8b1f0e2 111,113-116
+kaer-server-common/src/main/java/meepio/kaer/server/instance/ReportRetention.java
+  h_3407f4a8b1f0e2 16-17,25,29-32
+kaer-server-common/src/main/java/meepio/kaer/server/observability/KaerMetrics.java
+  h_3407f4a8b1f0e2 157-164,250-253,464-471
+kaer-server/src/main/resources/application.properties
+  h_3407f4a8b1f0e2 34-41
+kaer-server/src/test/java/meepio/kaer/server/instance/PresenceMaintenanceIntegrationTest.java
+  h_3407f4a8b1f0e2 1-68
+kaer-server/src/test/java/meepio/kaer/server/instance/PresenceMaintenanceTest.java
+  h_3407f4a8b1f0e2 1-170
+kaer-server/src/test/java/meepio/kaer/server/instance/ReportRetentionTest.java
+  h_3407f4a8b1f0e2 1-39
+kaer-storage/src/main/java/meepio/kaer/storage/mapper/PresenceMapper.java
+  h_3407f4a8b1f0e2 31-32
+kaer-storage/src/main/resources/meepio/kaer/storage/mapper/PresenceMapper.xml
+  h_3407f4a8b1f0e2 38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9f0e1bf6fc092afc58fa70c87e261bd7286ccd06",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
