@@ -65,12 +65,16 @@ kaer.distribution.event-sync.token=change-me
 ```
 
 - 默认关闭。关闭时不创建投递线程池，接收端点 `POST /internal/distribution/events` 返回 404，行为与未引入该特性一致。
-- 事件在数据库事务提交后发布，接收方只做计划缓存失效和订阅唤醒，不访问数据库、不直接写 gRPC，也不依赖 `revision` 去重。
+- 事件在数据库事务提交后发布，发送端先发布本机事件总线，再按对端独立有界队列串行投递，不阻塞发布事务；接收方只做计划缓存失效和订阅唤醒，不访问数据库、不直接写 gRPC。
+- 投递以显式 ACK 为准：HTTP 2xx 且 `accepted=true` 且 `eventId` 匹配才算成功；失败按指数退避加随机抖动重试，可通过 `retry-max-attempts`（默认 4）、`retry-base-ms`（200）和 `retry-max-ms`（5000）调整；400/401/403/405 不重试，404/408/429/5xx 及传输错误重试。
+- 每个事件带唯一 `eventId`，接收端按 `source + eventId` 做有界 TTL 去重，重复投递只返回 `accepted=true`、`duplicate=true`，不会再次唤醒本机订阅；旧版无 `eventId` 的事件保持兼容不去重。
+- 事件超过 `event-ttl-ms`（默认 30000）、对端队列满或重试耗尽时，发送端丢弃当前事件并标记通道需要重同步；下一条事件会携带 `resync=true`，通道空闲时发送 `scope="*"`、`dataSetId="*"` 的重同步探针。接收端收到后全量失效目标计划缓存并标记全部在线订阅待刷新，数据库增量轮询和全量核对始终兜底。
 - 接收端要求请求头 `X-Kaer-Event-Token` 匹配共享令牌，错误或缺失返回 401；分发面 HTTP 端口应只在内网暴露或置于 mTLS 之后。
-- 对端地址可静态配置，也可注册 `DistributionPeerDirectory` 扩展动态发现（例如后续接入自研注册中心）；动态目录异常时回退静态 peers。
+- 对端地址可静态配置，也可注册 `DistributionPeerDirectory` 扩展动态发现（例如后续接入自研注册中心）；目录结果按 `directory-refresh-ms`（默认 5000）缓存，返回空列表表示当前没有对端，返回 null、抛异常或仅含非法地址时回退静态 peers。
 - 对端失败、队列满或事件丢失不影响正确性，分发面仍由 `target_change` 增量轮询和滚动全量核对追平；事件只是提前唤醒的优化。
 - 一体化 `kaer-server` 启用事件同步时无需配置 peers，进程内事件总线会立即唤醒本机订阅。
-- 相关配置：`kaer.distribution.event-sync.node-id`（默认主机名）、`connect-timeout-ms`（500）、`request-timeout-ms`（1000）、`threads`（2）、`queue-capacity`（1024）。
+- 相关配置：`kaer.distribution.event-sync.node-id`（默认主机名）、`connect-timeout-ms`（500）、`request-timeout-ms`（1000）、`threads`（2）、`queue-capacity`（1024）、`dedup-ttl-ms`（300000）、`dedup-capacity`（10000）。
+- 相关指标：`kaer.distribution.event.sync.published/delivered/failed/dropped/received/applied/duplicate/expired/resync`，均为低基数计数器。
 
 本机 H2 文件模式只建议用于一体化 `kaer-server`，不要让控制面和分发面两个进程同时打开同一个 H2 文件。两个独立进程各自启动示例如下：
 

@@ -1242,7 +1242,7 @@
       "id": 90,
       "type": "timeseries",
       "title": "跨节点事件同步",
-      "description": "可选事件同步的发布、投递、失败、丢弃、接收与本地唤醒速率；功能默认关闭。",
+      "description": "可选事件同步的发布、投递、失败、丢弃、接收、本地唤醒、重复、过期与重同步速率；功能默认关闭。",
       "gridPos": {
         "h": 8,
         "w": 24,
@@ -1309,6 +1309,21 @@
           "refId": "F",
           "expr": "rate(kaer_distribution_event_sync_applied_total[1m])",
           "legendFormat": "applied {{instance}}"
+        },
+        {
+          "refId": "G",
+          "expr": "rate(kaer_distribution_event_sync_duplicate_total[1m])",
+          "legendFormat": "duplicate {{instance}}"
+        },
+        {
+          "refId": "H",
+          "expr": "rate(kaer_distribution_event_sync_expired_total[1m])",
+          "legendFormat": "expired {{instance}}"
+        },
+        {
+          "refId": "I",
+          "expr": "rate(kaer_distribution_event_sync_resync_total[1m])",
+          "legendFormat": "resync {{instance}}"
         }
       ]
     },

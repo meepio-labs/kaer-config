@@ -831,6 +831,11 @@ public class Distribution implements ServerInterceptor {
         String scope = event.scope;
         String dataSetId = event.dataSetId;
         if (scope == null || scope.isEmpty() || dataSetId == null || dataSetId.isEmpty()) return;
+        if (event.resync) {
+            resyncAll();
+            metrics.eventSyncApplied();
+            return;
+        }
         if (!activeScopes.containsKey(scope)) return;
         try {
             if ("*".equals(dataSetId)) {
@@ -846,6 +851,13 @@ public class Distribution implements ServerInterceptor {
         } catch (RuntimeException e) {
             LOG.warn("distribution change event apply failed scope={} set={}", scope, dataSetId, e);
         }
+    }
+
+    /** 对端明确要求重同步时，全量失效计划缓存并唤醒本节点全部在线订阅。 */
+    private void resyncAll() {
+        plans.invalidateAll();
+        beginReconcileRound();
+        for (Watch watch : watches) watch.markAllPending();
     }
 
     /** 把工作空间级变更标记到该 scope 下的全部在线流上。 */
