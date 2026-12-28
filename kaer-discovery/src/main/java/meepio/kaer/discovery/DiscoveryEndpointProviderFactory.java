@@ -52,6 +52,13 @@ public final class DiscoveryEndpointProviderFactory implements EndpointProviderF
         EndpointProvider fallback = endpoints == null ? null : new DirectEndpoints(endpoints, localZone);
 
         DiscoveryClient client = createClient(className);
+        try {
+            client.configure(settings);
+        } catch (RuntimeException failure) {
+            client.close();
+            throw new IllegalArgumentException(
+                    "Could not configure " + CLIENT_PROPERTY + ": " + failure.getMessage(), failure);
+        }
         DiscoveryEndpointProvider provider = new DiscoveryEndpointProvider(
                 client, serviceName, localZone, refreshMillis, fallback);
         try {

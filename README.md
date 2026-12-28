@@ -1,6 +1,6 @@
 # Kaer Config · 卡尔配置中心
 
-Java 配置发布与订阅服务。SDK 默认通过显式 IP 或域名直连，使用 gRPC 双向订阅流接收目标版本，一元 RPC 拉取快照。一个进程可订阅多份配置。可选加载独立的注册中心发现插件，为后续接入注册中心预留扩展。
+Java 配置发布与订阅服务。SDK 默认通过显式 IP 或域名直连，使用 gRPC 双向订阅流接收目标版本，一元 RPC 拉取快照。一个进程可订阅多份配置。可选加载独立的注册中心发现插件（已内置 Weaver 适配器），Kaer 分发面也可自动注册到 Weaver。
 
 ## 构建和运行
 
@@ -238,7 +238,85 @@ kaer.endpoints=bj@server-a:9080,bj@server-b:9080
 
 运行时由独立的守护线程定期刷新节点，`endpoints()` 只读取内存中的不可变快照，不会在客户端建连循环中执行网络请求。注册中心异常或返回空结果时保留最近一次成功快照；首次成功前使用 `kaer.endpoints` 降级。客户端关闭时会停止刷新线程并调用 `DiscoveryClient.close()`。
 
-当前仓库不内置具体注册中心客户端。后续自研注册中心或其他注册中心接入时，只需实现 `DiscoveryClient` 并交给插件加载：
+### 使用 Weaver 适配器（客户端）
+
+
+
+`kaer-weaver-discovery` 与 `kaer-weaver-spring-boot-starter` 依赖 `com.meepio.middleware:weaver-sdk:0.1.0`，该制品发布在 GitHub Packages（`https://maven.pkg.github.com/meepio-labs/weaver`，根 POM 已声明仓库 id `github-weaver`）。本地首次构建需在 `~/.m2/settings.xml` 增加该 server id 的 GitHub 用户名与具备 `read:packages` 权限的 Token，或先在本地 Weaver 仓库执行 `mvn install`：
+
+```xml
+<settings>
+  <servers>
+    <server>
+      <id>github-weaver</id>
+      <username>YOUR_GITHUB_USERNAME</username>
+      <password>YOUR_GITHUB_TOKEN_WITH_READ_PACKAGES</password>
+    </server>
+  </servers>
+</settings>
+```
+
+普通 Java、普通 Spring 和 Spring Boot 的接入方式不变，只需把 `kaer.discovery.client` 指向 `meepio.kaer.discovery.weaver.WeaverDiscoveryClient` 并配置 Weaver 地址：
+
+```properties
+kaer.discovery.provider=meepio.kaer.discovery.DiscoveryEndpointProviderFactory
+kaer.discovery.client=meepio.kaer.discovery.weaver.WeaverDiscoveryClient
+kaer.discovery.service=kaer-server
+kaer.discovery.weaver.endpoints=127.0.0.1:9090
+kaer.discovery.weaver.namespace=default
+kaer.discovery.weaver.cluster=default
+kaer.discovery.weaver.client-id=kaer-discovery-weaver
+kaer.discovery.weaver.rpc-timeout-ms=5000
+kaer.local-zone=bj
+kaer.endpoints=bj@server-a:9080,bj@server-b:9080
+```
+
+| 配置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `kaer.discovery.weaver.endpoints` | 无，必填 | Weaver Server gRPC 地址列表，多个地址以逗号分隔；缺失或为空时启动 fail-fast。 |
+| `kaer.discovery.weaver.namespace` | `default` | Weaver namespace。 |
+| `kaer.discovery.weaver.cluster` | `default` | Weaver cluster。 |
+| `kaer.discovery.weaver.client-id` | `kaer-discovery-weaver` | Weaver 会话客户端标识。 |
+| `kaer.discovery.weaver.rpc-timeout-ms` | `5000` | 单次连接/查询 RPC 超时毫秒，必须为正整数。 |
+
+`WeaverDiscoveryClient.lookup(serviceName)` 每次通过 Weaver Java SDK 拉取该服务的完整快照（SDK 内部自动维护会话、心跳与断线重连），过滤 `enabled=false` 与 `health=UNHEALTHY` 的实例，把 Weaver 的 `zone` 映射为 Kaer 机房标签，并按 host/port/zone 排序输出。刷新频率、不可变快照、失败保留上次结果与静态地址降级仍由 `DiscoveryEndpointProvider` 统一处理。
+
+### Kaer 服务端自动注册到 Weaver
+
+分发面（`kaer-distributor`，一体化启动的 `kaer-server` 通过它传递依赖）已内置 `kaer-weaver-spring-boot-starter`。默认关闭；设置 `kaer.weaver.enabled=true` 后，应用启动时通过 `SmartLifecycle` 把 Kaer gRPC 地址注册为 Weaver 临时实例，停止时先注销再关闭会话：
+
+```properties
+kaer.weaver.enabled=true
+kaer.weaver.endpoints=127.0.0.1:9090
+kaer.weaver.namespace=default
+kaer.weaver.cluster=default
+kaer.weaver.service=kaer-server
+# 以下可选：默认取 kaer.grpc.host / kaer.grpc.port / kaer.local-zone
+kaer.weaver.host=10.0.0.11
+kaer.weaver.port=9080
+kaer.weaver.zone=bj
+```
+
+| 配置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `kaer.weaver.enabled` | `false` | 是否启用自动注册。 |
+| `kaer.weaver.endpoints` | 无，启用时必填 | Weaver Server gRPC 地址列表，多个地址以逗号分隔。 |
+| `kaer.weaver.namespace` | `default` | Weaver namespace。 |
+| `kaer.weaver.cluster` | `default` | Weaver cluster。 |
+| `kaer.weaver.service` | `kaer-server` | 注册到 Weaver 的服务名，与客户端 `kaer.discovery.service` 对应。 |
+| `kaer.weaver.host` | 空 | 对外通告主机；为空时使用 `kaer.grpc.host`，若为 `0.0.0.0` 或 `::` 则回退本机地址。 |
+| `kaer.weaver.port` | `0` | 对外通告端口；小于等于 0 时使用 `kaer.grpc.port`。 |
+| `kaer.weaver.zone` | 空 | 机房/可用区标签；为空时使用 `kaer.local-zone`。 |
+| `kaer.weaver.client-id` | `kaer-server` | Weaver 客户端标识。 |
+| `kaer.weaver.rpc-timeout-ms` | `5000` | 单次 RPC/握手超时毫秒。 |
+| `kaer.weaver.retry-interval-ms` | `5000` | 注册失败后的后台重试间隔毫秒。 |
+| `kaer.weaver.metadata` | 空 | 附加到 Weaver `InstanceRegistration.metadata` 的键值对。 |
+
+注册载荷固定携带 `protocol=grpc` 及上面解析出的 host/port/zone。启动时首次注册失败不会阻塞应用启动，而是按 `retry-interval-ms` 后台重试；注册成功后由 Weaver SDK 负责心跳与断线重连补注册。`SmartLifecycle` 的 phase 晚于普通单例初始化，停止时早于 gRPC 端口关闭，便于先摘除流量。
+
+### 自定义注册中心适配
+
+接入其他自研或第三方注册中心时，只需实现 `DiscoveryClient` 并交给插件加载：
 
 ```java
 public final class KaerRegistryDiscoveryClient implements DiscoveryClient {
@@ -449,6 +527,8 @@ kaer.replica.token=${KAER_PEER_TOKEN}
 | kaer-core | 共享值注解、字段与 setter 的绑定逻辑及解码器接口，仅依赖 JDK |
 | kaer-client | EndpointProvider、直连实现、热更新、ACK、本地快照与恢复、普通对象注解绑定 |
 | kaer-discovery | 可选注册中心发现插件：后台刷新节点、内存快照、机房优先与静态直连降级 |
+| kaer-weaver-discovery | 可选 Weaver 注册中心发现适配器：实现 `DiscoveryClient`，拉取 Weaver 完整服务快照并转换实例与机房标签 |
+| kaer-weaver-spring-boot-starter | 可选 Kaer 服务端自动注册 Weaver：把分发面 gRPC 地址注册为临时实例，启动后台重试、停机注销 |
 | kaer-spring | Spring Bean 处理器、普通 @Value 刷新、属性源与 Spring 事件 |
 | kaer-spring-boot-starter | Config Data 导入、Boot 属性源排序和自动装配 |
 
