@@ -1,5 +1,7 @@
 package meepio.kaer.discovery;
 
+import meepio.kaer.client.EndpointProviderSettings;
+
 import java.util.List;
 
 /**
@@ -12,6 +14,17 @@ import java.util.List;
  */
 @FunctionalInterface
 public interface DiscoveryClient extends AutoCloseable {
+    /**
+     * 在工厂通过反射创建实例后注入部署配置。
+     *
+     * <p>缺少配置注入时，插件无法读取 {@code kaer.discovery.*} 下的自定义配置（例如 Weaver 地址）；
+     * 默认空实现保持旧版适配器二进制兼容。</p>
+     *
+     * @param settings 部署配置只读入口，不能为空
+     */
+    default void configure(EndpointProviderSettings settings) {
+    }
+
     /**
      * 查询指定服务的当前节点列表。
      *

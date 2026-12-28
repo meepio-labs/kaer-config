@@ -6,6 +6,8 @@
     <dependency><groupId>meepio.kaer</groupId><artifactId>kaer-server-common</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>meepio.kaer</groupId><artifactId>kaer-protocol</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>meepio.kaer</groupId><artifactId>kaer-storage</artifactId><version>${project.version}</version></dependency>
+    <!-- 可选能力：启用 kaer.weaver.enabled=true 时把分发面 gRPC 地址自动注册到 Weaver。 -->
+    <dependency><groupId>meepio.kaer</groupId><artifactId>kaer-weaver-spring-boot-starter</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>com.github.ben-manes.caffeine</groupId><artifactId>caffeine</artifactId></dependency>
     <dependency><groupId>io.grpc</groupId><artifactId>grpc-netty-shaded</artifactId><version>${grpc.version}</version></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId></dependency>

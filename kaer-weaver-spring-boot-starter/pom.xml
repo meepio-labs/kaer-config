@@ -1,0 +1,12 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>meepio.kaer</groupId><artifactId>kaer-config</artifactId><version>0.1.0</version></parent>
+  <artifactId>kaer-weaver-spring-boot-starter</artifactId>
+  <description>Kaer 分发面/一体化服务端自动注册到 Weaver 的 Spring Boot Starter（可选，通过 kaer.weaver.enabled 开启）</description>
+  <dependencies>
+    <dependency><groupId>com.meepio.middleware</groupId><artifactId>weaver-sdk</artifactId><version>0.1.0</version></dependency>
+    <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-autoconfigure</artifactId></dependency>
+    <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-api</artifactId></dependency>
+    <dependency><groupId>junit</groupId><artifactId>junit</artifactId><scope>test</scope></dependency>
+  </dependencies>
+</project>
