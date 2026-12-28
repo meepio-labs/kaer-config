@@ -1,0 +1,30 @@
+README.md
+  h_3407f4a8b1f0e2 245,267-269,280-281,285,295,309-310
+kaer-weaver-discovery/pom.xml
+  h_3407f4a8b1f0e2 8
+kaer-weaver-discovery/src/main/java/meepio/kaer/discovery/weaver/WeaverDiscoveryClient.java
+  h_3407f4a8b1f0e2 35-36,54-55,64,74-77,106,116-117,139,165,170,174,203-213,218,223-225
+kaer-weaver-discovery/src/test/java/meepio/kaer/discovery/weaver/WeaverDiscoveryClientIntegrationTest.java
+  h_3407f4a8b1f0e2 33,41
+kaer-weaver-discovery/src/test/java/meepio/kaer/discovery/weaver/WeaverDiscoveryClientTest.java
+  h_3407f4a8b1f0e2 70,84-91
+kaer-weaver-spring-boot-starter/pom.xml
+  h_3407f4a8b1f0e2 7
+kaer-weaver-spring-boot-starter/src/main/java/meepio/kaer/weaver/registrar/KaerWeaverProperties.java
+  h_3407f4a8b1f0e2 25-26,54-55
+kaer-weaver-spring-boot-starter/src/main/java/meepio/kaer/weaver/registrar/KaerWeaverRegistrar.java
+  h_3407f4a8b1f0e2 231,233,235,253,271-272,275
+kaer-weaver-spring-boot-starter/src/test/java/meepio/kaer/weaver/registrar/KaerWeaverRegistrarTest.java
+  h_3407f4a8b1f0e2 38,40,54,62-63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "dece9e21a073a7972b73451f219607e458eae07a",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
