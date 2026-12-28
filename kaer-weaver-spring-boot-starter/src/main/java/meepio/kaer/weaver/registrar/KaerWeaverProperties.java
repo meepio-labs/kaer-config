@@ -22,6 +22,8 @@ public class KaerWeaverProperties {
     private List<String> endpoints = new ArrayList<String>();
     /** Weaver namespace，默认 default。 */
     private String namespace = "default";
+    /** Weaver 逻辑分组/别名（ServiceKey.group），默认 default。 */
+    private String group = "default";
     /** Weaver cluster，默认 default。 */
     private String cluster = "default";
     /** 注册到 Weaver 的服务名，默认 kaer-server（与 kaer-discovery 默认查询服务名一致）。 */
@@ -49,6 +51,8 @@ public class KaerWeaverProperties {
     }
     public String getNamespace() { return namespace; }
     public void setNamespace(String namespace) { this.namespace = namespace; }
+    public String getGroup() { return group; }
+    public void setGroup(String group) { this.group = group; }
     public String getCluster() { return cluster; }
     public void setCluster(String cluster) { this.cluster = cluster; }
     public String getService() { return service; }

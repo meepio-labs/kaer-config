@@ -228,10 +228,11 @@ public class KaerWeaverRegistrar implements SmartLifecycle {
                     retryFuture.cancel(false);
                     retryFuture = null;
                 }
-                log.info("Kaer registered to Weaver: service={}/{}/{} host={} port={} zone={} session={}",
+                log.info("Kaer registered to Weaver: service={}/{}/{}/{} host={} port={} zone={} session={}",
                         registration.getServiceKey().getNamespace(),
+                        registration.getServiceKey().getGroup(),
                         registration.getServiceKey().getServiceName(),
-                        registration.getServiceKey().getCluster(),
+                        registration.getCluster(),
                         registration.getHost(), registration.getPort(), registration.getZone(), client.sessionId());
             } catch (RuntimeException e) {
                 log.warn("Kaer register to Weaver failed (will retry): {}", e.getMessage());
@@ -249,6 +250,7 @@ public class KaerWeaverRegistrar implements SmartLifecycle {
                                                   int grpcPort, String localZone) {
         String service = valueOrDefault(properties.getService(), "kaer-server");
         String namespace = valueOrDefault(properties.getNamespace(), "default");
+        String group = valueOrDefault(properties.getGroup(), "default");
         String cluster = valueOrDefault(properties.getCluster(), "default");
         String host = resolveAdvertiseHost(properties.getHost(), grpcHost);
         int port = properties.getPort() > 0 ? properties.getPort() : grpcPort;
@@ -266,9 +268,11 @@ public class KaerWeaverRegistrar implements SmartLifecycle {
             }
         }
         return InstanceRegistration.newBuilder()
-                .setServiceKey(ServiceKey.newBuilder().setNamespace(namespace).setServiceName(service).setCluster(cluster))
+                .setServiceKey(ServiceKey.newBuilder().setNamespace(namespace).setGroup(group)
+                        .setServiceName(service))
                 .setHost(host)
                 .setPort(port)
+                .setCluster(cluster)
                 .setProtocol("grpc")
                 .setZone(zone)
                 .putAllMetadata(metadata)
