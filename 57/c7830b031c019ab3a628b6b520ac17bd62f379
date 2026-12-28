@@ -1,0 +1,46 @@
+README.md
+  h_3407f4a8b1f0e2 3,241-319,530-531
+docs/客户端接入指南.html
+  h_3407f4a8b1f0e2 127,133-140,166
+kaer-discovery/src/main/java/meepio/kaer/discovery/DiscoveryClient.java
+  h_3407f4a8b1f0e2 3-4,17-27
+kaer-discovery/src/main/java/meepio/kaer/discovery/DiscoveryEndpointProviderFactory.java
+  h_3407f4a8b1f0e2 55-61
+kaer-discovery/src/test/java/meepio/kaer/discovery/DiscoveryClientConfigureTest.java
+  h_3407f4a8b1f0e2 1-63
+kaer-distributor/pom.xml
+  h_3407f4a8b1f0e2 9-10
+kaer-weaver-discovery/pom.xml
+  h_3407f4a8b1f0e2 1-11
+kaer-weaver-discovery/src/main/java/meepio/kaer/discovery/weaver/WeaverDiscoveryClient.java
+  h_3407f4a8b1f0e2 1-270
+kaer-weaver-discovery/src/test/java/meepio/kaer/discovery/weaver/WeaverDiscoveryClientIntegrationTest.java
+  h_3407f4a8b1f0e2 1-68
+kaer-weaver-discovery/src/test/java/meepio/kaer/discovery/weaver/WeaverDiscoveryClientTest.java
+  h_3407f4a8b1f0e2 1-118
+kaer-weaver-spring-boot-starter/pom.xml
+  h_3407f4a8b1f0e2 1-12
+kaer-weaver-spring-boot-starter/src/main/java/meepio/kaer/weaver/registrar/KaerWeaverProperties.java
+  h_3407f4a8b1f0e2 1-72
+kaer-weaver-spring-boot-starter/src/main/java/meepio/kaer/weaver/registrar/KaerWeaverRegistrar.java
+  h_3407f4a8b1f0e2 1-325
+kaer-weaver-spring-boot-starter/src/main/java/meepio/kaer/weaver/registrar/KaerWeaverRegistrarAutoConfiguration.java
+  h_3407f4a8b1f0e2 1-42
+kaer-weaver-spring-boot-starter/src/main/resources/META-INF/spring.factories
+  h_3407f4a8b1f0e2 1-2
+kaer-weaver-spring-boot-starter/src/test/java/meepio/kaer/weaver/registrar/KaerWeaverRegistrarTest.java
+  h_3407f4a8b1f0e2 1-79
+pom.xml
+  h_3407f4a8b1f0e2 6-16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "57c7830b031c019ab3a628b6b520ac17bd62f379",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
