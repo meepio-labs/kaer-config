@@ -30,7 +30,7 @@ public class WeaverDiscoveryClientIntegrationTest {
         Assume.assumeTrue("weaver.it.endpoint not configured", endpoint != null && !endpoint.trim().isEmpty());
         String serviceName = "kaer-it-" + System.nanoTime();
         ServiceKey key = ServiceKey.newBuilder()
-                .setNamespace("default").setServiceName(serviceName).setCluster("default").build();
+                .setNamespace("default").setGroup("default").setServiceName(serviceName).build();
 
         SdkOptions writerOptions = SdkOptions.builder()
                 .addEndpoint(endpoint.trim()).clientId("kaer-it-writer").build();
@@ -38,7 +38,7 @@ public class WeaverDiscoveryClientIntegrationTest {
         writer.start();
         try {
             InstanceRegistration registration = InstanceRegistration.newBuilder()
-                    .setServiceKey(key).setHost("10.9.8.7").setPort(9080).setZone("bj")
+                    .setServiceKey(key).setHost("10.9.8.7").setPort(9080).setCluster("default").setZone("bj")
                     .putMetadata("role", "kaer-distributor").build();
             List<InstanceAck> acks = writer.register(Collections.singletonList(registration));
             assertTrue(!acks.isEmpty() && acks.get(0).getAccepted());

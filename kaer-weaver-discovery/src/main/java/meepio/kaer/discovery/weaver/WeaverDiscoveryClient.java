@@ -32,7 +32,8 @@ import java.util.List;
  * <ul>
  *   <li>{@code kaer.discovery.weaver.endpoints}：必填，Weaver Server gRPC 地址（逗号分隔）；</li>
  *   <li>{@code kaer.discovery.weaver.namespace}：Weaver namespace，默认 {@code default}；</li>
- *   <li>{@code kaer.discovery.weaver.cluster}：Weaver cluster，默认 {@code default}；</li>
+ *   <li>{@code kaer.discovery.weaver.group}：Weaver 逻辑分组/别名（ServiceKey.group），默认 {@code default}；</li>
+ *   <li>{@code kaer.discovery.weaver.cluster}：可选实例集群过滤（实例属性），默认空串表示全部集群；</li>
  *   <li>{@code kaer.discovery.weaver.client-id}：Weaver 客户端标识，默认 {@code kaer-discovery-weaver}；</li>
  *   <li>{@code kaer.discovery.weaver.rpc-timeout-ms}：单次拉取超时毫秒，默认 5000。</li>
  * </ul>
@@ -50,6 +51,8 @@ public final class WeaverDiscoveryClient implements DiscoveryClient {
     public static final String ENDPOINTS_PROPERTY = "kaer.discovery.weaver.endpoints";
     /** Weaver namespace 配置键。 */
     public static final String NAMESPACE_PROPERTY = "kaer.discovery.weaver.namespace";
+    /** Weaver 逻辑分组/别名配置键。 */
+    public static final String GROUP_PROPERTY = "kaer.discovery.weaver.group";
     /** Weaver cluster 配置键。 */
     public static final String CLUSTER_PROPERTY = "kaer.discovery.weaver.cluster";
     /** Weaver 客户端标识配置键。 */
@@ -58,7 +61,7 @@ public final class WeaverDiscoveryClient implements DiscoveryClient {
     public static final String RPC_TIMEOUT_PROPERTY = "kaer.discovery.weaver.rpc-timeout-ms";
 
     private static final String DEFAULT_NAMESPACE = "default";
-    private static final String DEFAULT_CLUSTER = "default";
+    private static final String DEFAULT_GROUP = "default";
     private static final String DEFAULT_CLIENT_ID = "kaer-discovery-weaver";
     private static final long DEFAULT_RPC_TIMEOUT_MS = 5000L;
 
@@ -68,8 +71,10 @@ public final class WeaverDiscoveryClient implements DiscoveryClient {
     private List<String> endpoints;
     /** Weaver namespace。 */
     private String namespace = DEFAULT_NAMESPACE;
-    /** Weaver cluster。 */
-    private String cluster = DEFAULT_CLUSTER;
+    /** Weaver 逻辑分组/别名。 */
+    private String group = DEFAULT_GROUP;
+    /** 可选 Weaver 实例集群过滤；空串表示全部集群。 */
+    private String cluster = "";
     /** Weaver 客户端标识。 */
     private String clientId = DEFAULT_CLIENT_ID;
     /** 单次 RPC/握手超时毫秒。 */
@@ -98,6 +103,7 @@ public final class WeaverDiscoveryClient implements DiscoveryClient {
         }
         List<String> parsedEndpoints = parseEndpoints(settings.get(ENDPOINTS_PROPERTY));
         String ns = trimToNull(settings.get(NAMESPACE_PROPERTY));
+        String groupValue = trimToNull(settings.get(GROUP_PROPERTY));
         String clusterValue = trimToNull(settings.get(CLUSTER_PROPERTY));
         String cid = trimToNull(settings.get(CLIENT_ID_PROPERTY));
         long timeout = parsePositiveLong(settings.get(RPC_TIMEOUT_PROPERTY), DEFAULT_RPC_TIMEOUT_MS, RPC_TIMEOUT_PROPERTY);
@@ -107,7 +113,8 @@ public final class WeaverDiscoveryClient implements DiscoveryClient {
             }
             this.endpoints = Collections.unmodifiableList(parsedEndpoints);
             this.namespace = ns == null ? DEFAULT_NAMESPACE : ns;
-            this.cluster = clusterValue == null ? DEFAULT_CLUSTER : clusterValue;
+            this.group = groupValue == null ? DEFAULT_GROUP : groupValue;
+            this.cluster = clusterValue == null ? "" : clusterValue;
             this.clientId = cid == null ? DEFAULT_CLIENT_ID : cid;
             this.rpcTimeoutMs = timeout;
             this.configured = true;
@@ -129,6 +136,7 @@ public final class WeaverDiscoveryClient implements DiscoveryClient {
         }
         final WeaverClient activeClient;
         final String ns;
+        final String grp;
         final String cl;
         synchronized (lock) {
             if (closed) {
@@ -154,15 +162,16 @@ public final class WeaverDiscoveryClient implements DiscoveryClient {
             }
             activeClient = client;
             ns = namespace;
+            grp = group;
             cl = cluster;
         }
         ServiceKey key = ServiceKey.newBuilder()
                 .setNamespace(ns)
+                .setGroup(grp)
                 .setServiceName(service)
-                .setCluster(cl)
                 .build();
         ServiceViewSnapshot snapshot = activeClient.fetchServiceSnapshot(key);
-        return toDiscoveredEndpoints(snapshot.instances());
+        return toDiscoveredEndpoints(snapshot.instances(), cl);
     }
 
     /** 关闭底层 Weaver 客户端；幂等。 */
@@ -191,12 +200,27 @@ public final class WeaverDiscoveryClient implements DiscoveryClient {
      * 将 DNS 解析推迟到客户端真正建连时（与 Kaer DiscoveredEndpoint 约定一致）；按 host/port/zone 排序保证输出稳定。</p>
      */
     static List<DiscoveredEndpoint> toDiscoveredEndpoints(List<InstanceView> views) {
+        return toDiscoveredEndpoints(views, "");
+    }
+
+    /**
+     * 把 Weaver 客户端视图实例转换为 Kaer 发现端点，并可按实例 cluster 做可选过滤。
+     *
+     * @param views         实例视图列表，可为 null
+     * @param clusterFilter 可选集群过滤；null/空串表示不过滤
+     * @return 过滤、排序后的发现端点列表
+     */
+    static List<DiscoveredEndpoint> toDiscoveredEndpoints(List<InstanceView> views, String clusterFilter) {
         List<DiscoveredEndpoint> result = new ArrayList<DiscoveredEndpoint>();
         if (views == null) {
             return result;
         }
+        String filter = clusterFilter == null ? "" : clusterFilter.trim();
         for (InstanceView view : views) {
             if (view == null || !view.getEnabled() || view.getHealth() == HealthStatus.UNHEALTHY) {
+                continue;
+            }
+            if (!filter.isEmpty() && !filter.equals(view.getCluster())) {
                 continue;
             }
             InstanceKey key = view.getKey();

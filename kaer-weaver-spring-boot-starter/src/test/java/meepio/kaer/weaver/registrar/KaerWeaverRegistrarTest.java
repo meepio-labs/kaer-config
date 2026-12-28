@@ -35,8 +35,9 @@ public class KaerWeaverRegistrarTest {
         props.getMetadata().put("role", "distributor");
         InstanceRegistration registration = KaerWeaverRegistrar.buildRegistration(props, "127.0.0.1", 9080, " bj ");
         assertEquals("default", registration.getServiceKey().getNamespace());
+        assertEquals("default", registration.getServiceKey().getGroup());
         assertEquals("kaer-server", registration.getServiceKey().getServiceName());
-        assertEquals("default", registration.getServiceKey().getCluster());
+        assertEquals("default", registration.getCluster());
         assertEquals("127.0.0.1", registration.getHost());
         assertEquals(9080, registration.getPort());
         assertEquals("bj", registration.getZone());
@@ -50,6 +51,7 @@ public class KaerWeaverRegistrarTest {
         KaerWeaverProperties props = new KaerWeaverProperties();
         props.setEndpoints(Arrays.asList("127.0.0.1:9090"));
         props.setNamespace("prod");
+        props.setGroup("gray");
         props.setCluster("sh");
         props.setService("kaer-distributor");
         props.setHost("10.0.0.5");
@@ -57,7 +59,8 @@ public class KaerWeaverRegistrarTest {
         props.setZone("sh");
         InstanceRegistration registration = KaerWeaverRegistrar.buildRegistration(props, "0.0.0.0", 9080, "bj");
         assertEquals("prod", registration.getServiceKey().getNamespace());
-        assertEquals("sh", registration.getServiceKey().getCluster());
+        assertEquals("gray", registration.getServiceKey().getGroup());
+        assertEquals("sh", registration.getCluster());
         assertEquals("kaer-distributor", registration.getServiceKey().getServiceName());
         assertEquals("10.0.0.5", registration.getHost());
         assertEquals(19080, registration.getPort());

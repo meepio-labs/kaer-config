@@ -67,7 +67,7 @@ public class WeaverDiscoveryClientTest {
     @Test
     public void mapsAndFiltersSnapshotInstances() {
         ServiceKey serviceKey = ServiceKey.newBuilder()
-                .setNamespace("default").setServiceName("kaer-server").setCluster("default").build();
+                .setNamespace("default").setGroup("default").setServiceName("kaer-server").build();
         InstanceView healthyB = view(serviceKey, "10.0.0.2", 9080, true, HealthStatus.HEALTHY, "sh");
         InstanceView healthyA = view(serviceKey, "10.0.0.1", 9080, true, HealthStatus.HEALTHY, "bj");
         InstanceView disabled = view(serviceKey, "10.0.0.3", 9080, false, HealthStatus.HEALTHY, "bj");
@@ -81,6 +81,14 @@ public class WeaverDiscoveryClientTest {
         assertEquals("bj", endpoints.get(0).zone());
         assertEquals("10.0.0.2", endpoints.get(1).address().getHostString());
         assertEquals("sh", endpoints.get(1).zone());
+
+        // cluster 为实例属性：指定过滤条件时只返回该 cluster 的实例。
+        InstanceView blue = healthyA.toBuilder().setCluster("blue").build();
+        InstanceView green = healthyB.toBuilder().setCluster("green").build();
+        List<DiscoveredEndpoint> filtered = WeaverDiscoveryClient.toDiscoveredEndpoints(
+                Arrays.asList(blue, green), "blue");
+        assertEquals(1, filtered.size());
+        assertEquals("10.0.0.1", filtered.get(0).address().getHostString());
     }
 
     /** 未配置 lookup 必须 fail-fast，且 close 后幂等。 */

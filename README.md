@@ -242,7 +242,7 @@ kaer.endpoints=bj@server-a:9080,bj@server-b:9080
 
 
 
-`kaer-weaver-discovery` 与 `kaer-weaver-spring-boot-starter` 依赖 `com.meepio.middleware:weaver-sdk:0.1.0`，该制品发布在 GitHub Packages（`https://maven.pkg.github.com/meepio-labs/weaver`，根 POM 已声明仓库 id `github-weaver`）。本地首次构建需在 `~/.m2/settings.xml` 增加该 server id 的 GitHub 用户名与具备 `read:packages` 权限的 Token，或先在本地 Weaver 仓库执行 `mvn install`：
+`kaer-weaver-discovery` 与 `kaer-weaver-spring-boot-starter` 依赖 `com.meepio.middleware:weaver-sdk:0.3.0`，该制品发布在 GitHub Packages（`https://maven.pkg.github.com/meepio-labs/weaver`，根 POM 已声明仓库 id `github-weaver`）。本地首次构建需在 `~/.m2/settings.xml` 增加该 server id 的 GitHub 用户名与具备 `read:packages` 权限的 Token，或先在本地 Weaver 仓库执行 `mvn install`：
 
 ```xml
 <settings>
@@ -264,7 +264,9 @@ kaer.discovery.client=meepio.kaer.discovery.weaver.WeaverDiscoveryClient
 kaer.discovery.service=kaer-server
 kaer.discovery.weaver.endpoints=127.0.0.1:9090
 kaer.discovery.weaver.namespace=default
-kaer.discovery.weaver.cluster=default
+kaer.discovery.weaver.group=default
+# 可选：只发现指定 cluster 的实例；留空表示全部集群
+# kaer.discovery.weaver.cluster=default
 kaer.discovery.weaver.client-id=kaer-discovery-weaver
 kaer.discovery.weaver.rpc-timeout-ms=5000
 kaer.local-zone=bj
@@ -275,11 +277,12 @@ kaer.endpoints=bj@server-a:9080,bj@server-b:9080
 | --- | --- | --- |
 | `kaer.discovery.weaver.endpoints` | 无，必填 | Weaver Server gRPC 地址列表，多个地址以逗号分隔；缺失或为空时启动 fail-fast。 |
 | `kaer.discovery.weaver.namespace` | `default` | Weaver namespace。 |
-| `kaer.discovery.weaver.cluster` | `default` | Weaver cluster。 |
+| `kaer.discovery.weaver.group` | `default` | Weaver 逻辑分组/别名（ServiceKey.group）。 |
+| `kaer.discovery.weaver.cluster` | 空 | 可选实例集群过滤（cluster 为 Weaver 实例属性）；空表示不按 cluster 过滤，返回全部集群实例。 |
 | `kaer.discovery.weaver.client-id` | `kaer-discovery-weaver` | Weaver 会话客户端标识。 |
 | `kaer.discovery.weaver.rpc-timeout-ms` | `5000` | 单次连接/查询 RPC 超时毫秒，必须为正整数。 |
 
-`WeaverDiscoveryClient.lookup(serviceName)` 每次通过 Weaver Java SDK 拉取该服务的完整快照（SDK 内部自动维护会话、心跳与断线重连），过滤 `enabled=false` 与 `health=UNHEALTHY` 的实例，把 Weaver 的 `zone` 映射为 Kaer 机房标签，并按 host/port/zone 排序输出。刷新频率、不可变快照、失败保留上次结果与静态地址降级仍由 `DiscoveryEndpointProvider` 统一处理。
+`WeaverDiscoveryClient.lookup(serviceName)` 每次通过 Weaver Java SDK 拉取该服务的完整快照（SDK 内部自动维护会话、心跳与断线重连），过滤 `enabled=false` 与 `health=UNHEALTHY` 的实例（若配置了 `kaer.discovery.weaver.cluster` 再按实例 `cluster` 过滤），把 Weaver 的 `zone` 映射为 Kaer 机房标签，并按 host/port/zone 排序输出。刷新频率、不可变快照、失败保留上次结果与静态地址降级仍由 `DiscoveryEndpointProvider` 统一处理。
 
 ### Kaer 服务端自动注册到 Weaver
 
@@ -289,6 +292,7 @@ kaer.endpoints=bj@server-a:9080,bj@server-b:9080
 kaer.weaver.enabled=true
 kaer.weaver.endpoints=127.0.0.1:9090
 kaer.weaver.namespace=default
+kaer.weaver.group=default
 kaer.weaver.cluster=default
 kaer.weaver.service=kaer-server
 # 以下可选：默认取 kaer.grpc.host / kaer.grpc.port / kaer.local-zone
@@ -302,7 +306,8 @@ kaer.weaver.zone=bj
 | `kaer.weaver.enabled` | `false` | 是否启用自动注册。 |
 | `kaer.weaver.endpoints` | 无，启用时必填 | Weaver Server gRPC 地址列表，多个地址以逗号分隔。 |
 | `kaer.weaver.namespace` | `default` | Weaver namespace。 |
-| `kaer.weaver.cluster` | `default` | Weaver cluster。 |
+| `kaer.weaver.group` | `default` | Weaver 逻辑分组/别名（ServiceKey.group）。 |
+| `kaer.weaver.cluster` | `default` | 注册实例的 cluster 属性（实例级分组，不参与服务键隔离）。 |
 | `kaer.weaver.service` | `kaer-server` | 注册到 Weaver 的服务名，与客户端 `kaer.discovery.service` 对应。 |
 | `kaer.weaver.host` | 空 | 对外通告主机；为空时使用 `kaer.grpc.host`，若为 `0.0.0.0` 或 `::` 则回退本机地址。 |
 | `kaer.weaver.port` | `0` | 对外通告端口；小于等于 0 时使用 `kaer.grpc.port`。 |
