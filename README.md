@@ -15,6 +15,11 @@ export KAER_CLIENTS="local/demo/dev=${KAER_CLIENT_SECRET}"
 java -jar kaer-server/target/kaer-server-0.1.0.jar
 ```
 
+## 发布
+
+推送 `v*` tag 时，`.github/workflows/release.yml` 会使用 JDK 8 执行 `mvn -B clean verify -Dsurefire.rerunFailingTestsCount=2`，收集各模块 jar 并创建同名 GitHub Release。
+在 Actions 页面手动触发 `release` workflow 并选择 `publish=maven-github`，可将 Java 模块（排除 `kaer-native-demo`）部署到 GitHub Packages（`https://maven.pkg.github.com/meepio-labs/kaer-config`）。
+
 独立 Vue 控制台入口为 `http://127.0.0.1:5173/`，Server 管理 API 为 `http://127.0.0.1:8080/api/data-sets`，gRPC 为 `127.0.0.1:9080`，默认 H2 数据库位于启动目录的 `data/`。在管理页面输入当前 shell 中 KAER_ADMIN_SECRET 的值，新建配置集 `order`，添加 STRING 字段 `timeout`，值填 `3s`，计划修订填 0，首次全量发布。每个字段可选择 STRING、JSON、XML 或 YAML。值按文本存储，控制台在编辑和提交时校验格式，服务端在提交草稿及发布时复核。既有 Properties 请求仍可使用 content，字段编辑接口使用 fields，二者互斥。旧快照的字段默认显示为 STRING。
 
 管理令牌可授权一个或多个 `租户/应用/环境`，同一范围可配置多枚独立管理令牌，条目以逗号分隔。需要把控制台操作人写入发布记录时，可使用 `租户/应用/环境/操作人=令牌` 形式；同一范围多枚令牌分别配置展示名后，系统会按当前请求的工作空间选择对应操作人。发布命令支持基线修订检查、幂等、稳定分桶灰度、扩量、暂停、恢复和历史回滚。开启 `kaer.approval-required=true` 后，通过页面提交审批，另一枚同范围管理令牌查看内容并批准执行。此模式以凭据区分审批者；个人身份与企业目录集成见设计文档。
