@@ -12,7 +12,7 @@ export KAER_ADMIN_SECRET="$(openssl rand -hex 24)"
 export KAER_CLIENT_SECRET="$(openssl rand -hex 24)"
 export KAER_ADMINS="local/demo/dev=${KAER_ADMIN_SECRET}"
 export KAER_CLIENTS="local/demo/dev=${KAER_CLIENT_SECRET}"
-java -jar kaer-server/target/kaer-server-0.1.0.jar
+java -jar kaer-server/target/kaer-server-0.2.0.jar
 ```
 
 ## 发布
@@ -49,8 +49,8 @@ kaer.peers=local/demo/dev=复制令牌至少16位
 
 | 进程 | 启动类 | 可执行包 | 默认端口 | 职责 |
 | --- | --- | --- | --- | --- |
-| 控制面 | `meepio.kaer.control.KaerControlApplication` | `kaer-control/target/kaer-control-0.1.0-exec.jar` | HTTP `8080` | 管理 API、草稿审批、发布/回滚、复制与实例查询 |
-| 分发面 | `meepio.kaer.distributor.KaerDistributorApplication` | `kaer-distributor/target/kaer-distributor-0.1.0-exec.jar` | gRPC `9080`，HTTP `8081` | 客户端 `Watch` / `GetSnapshot`、目标缓存、实例上报与在线状态维护 |
+| 控制面 | `meepio.kaer.control.KaerControlApplication` | `kaer-control/target/kaer-control-0.2.0-exec.jar` | HTTP `8080` | 管理 API、草稿审批、发布/回滚、复制与实例查询 |
+| 分发面 | `meepio.kaer.distributor.KaerDistributorApplication` | `kaer-distributor/target/kaer-distributor-0.2.0-exec.jar` | gRPC `9080`，HTTP `8081` | 客户端 `Watch` / `GetSnapshot`、目标缓存、实例上报与在线状态维护 |
 
 拆分部署时两个进程必须连接同一个 MySQL 库，并配置相同的 `kaer.admins`、`kaer.clients` 与复制凭证；推荐统一指向同一份 `kaer.auth.file` 便于轮换。两个进程各自暴露 `GET /internal/metrics`，控制面默认在 `8080`，分发面默认在 `8081`，采集器需要分别抓取。两个进程同时提供 `/internal/health/live` 与 `/internal/health/ready` 健康检查，仓库 `config/observability` 目录提供 Prometheus 抓取配置、告警规则和 Grafana 大盘示例。`kaer-console` 仍只反向代理控制面的 `8080`，客户端仍直连分发面的 `9080`（或后续注册中心发现返回的地址）。
 
@@ -84,8 +84,8 @@ kaer.distribution.event-sync.token=change-me
 本机 H2 文件模式只建议用于一体化 `kaer-server`，不要让控制面和分发面两个进程同时打开同一个 H2 文件。两个独立进程各自启动示例如下：
 
 ```sh
-java -jar kaer-control/target/kaer-control-0.1.0-exec.jar --spring.profiles.active=mysql --spring.sql.init.mode=never
-java -jar kaer-distributor/target/kaer-distributor-0.1.0-exec.jar --spring.profiles.active=mysql --spring.sql.init.mode=never
+java -jar kaer-control/target/kaer-control-0.2.0-exec.jar --spring.profiles.active=mysql --spring.sql.init.mode=never
+java -jar kaer-distributor/target/kaer-distributor-0.2.0-exec.jar --spring.profiles.active=mysql --spring.sql.init.mode=never
 ```
 
 ## 健康检查与监控
@@ -132,10 +132,10 @@ java -jar kaer-distributor/target/kaer-distributor-0.1.0-exec.jar --spring.profi
 
 每个终端先进入工程根目录。以下命令使用已创建的本机调试凭据文件。Java 启动可使用 JDK 8。
 
-1. 一体化 Server 入口为 `meepio.kaer.server.KaerServer`，适合只启动一个 Java 进程调试全部功能。执行 `source .local-debug.env`，再执行 `java -jar kaer-server/target/kaer-server-0.1.0.jar --spring.profiles.active=mysql --spring.sql.init.mode=never`。HTTP 管理端口 8080，gRPC 端口 9080。
+1. 一体化 Server 入口为 `meepio.kaer.server.KaerServer`，适合只启动一个 Java 进程调试全部功能。执行 `source .local-debug.env`，再执行 `java -jar kaer-server/target/kaer-server-0.2.0.jar --spring.profiles.active=mysql --spring.sql.init.mode=never`。HTTP 管理端口 8080，gRPC 端口 9080。
 2. 拆分调试时可分别以 `meepio.kaer.control.KaerControlApplication` 和 `meepio.kaer.distributor.KaerDistributorApplication` 启动控制面与分发面，或分别运行上述 `-exec.jar`。控制面占用 8080，分发面占用 gRPC 9080 与 HTTP 8081；两者需指向同一 MySQL 库。
-3. 控制台 Java 入口为 `meepio.kaer.console.KaerConsole`。IDEA 重新加载根 Maven 工程后直接运行 main，或执行 `java -jar kaer-console/target/kaer-console-0.1.0.jar`。打开 `http://127.0.0.1:5173/`，使用 KAER_ADMIN_SECRET 登录。Java 默认将 /api 转发到本机 8080，可用 KAER_API_ORIGIN 覆盖。Vue 编译产物随模块保存，日常 Java 启动无需 Node。修改 Vue 后，在 kaer-console 下执行 `npm ci && npm run build` 更新 src/main/resources/static，再重新构建 Java 模块。需要前端热更新时也可单独运行 `npm run dev`，同一时间只启动一个 5173 服务。
-4. 调试客户端入口为 `meepio.kaer.demo.DebugClient`。在另一个终端执行 `source .local-debug.env` 和 `java -jar kaer-debug-client/target/kaer-debug-client-0.1.0.jar`。首次使用新的数据库时，先从控制台发布 order 配置集。已准备的 kaer_debug 库含有该配置集。
+3. 控制台 Java 入口为 `meepio.kaer.console.KaerConsole`。IDEA 重新加载根 Maven 工程后直接运行 main，或执行 `java -jar kaer-console/target/kaer-console-0.2.0.jar`。打开 `http://127.0.0.1:5173/`，使用 KAER_ADMIN_SECRET 登录。Java 默认将 /api 转发到本机 8080，可用 KAER_API_ORIGIN 覆盖。Vue 编译产物随模块保存，日常 Java 启动无需 Node。修改 Vue 后，在 kaer-console 下执行 `npm ci && npm run build` 更新 src/main/resources/static，再重新构建 Java 模块。需要前端热更新时也可单独运行 `npm run dev`，同一时间只启动一个 5173 服务。
+4. 调试客户端入口为 `meepio.kaer.demo.DebugClient`。在另一个终端执行 `source .local-debug.env` 和 `java -jar kaer-debug-client/target/kaer-debug-client-0.2.0.jar`。首次使用新的数据库时，先从控制台发布 order 配置集。已准备的 kaer_debug 库含有该配置集。
 
 ## 普通 Java 原生 Demo
 
@@ -175,7 +175,7 @@ Map<String, String> sameVersion = order.snapshot();
 
 ## 普通 Java 对象绑定
 
-引入 `meepio.kaer:kaer-client:0.1.0`。两个值注解位于 `meepio.kaer.core.annotation`，由 SDK 传递引入的 `kaer-core` 提供。独立配置模型只需依赖 `meepio.kaer:kaer-core:0.1.0`。普通对象由调用方在客户端启动前显式登记。
+引入 `meepio.kaer:kaer-client:0.2.0`。两个值注解位于 `meepio.kaer.core.annotation`，由 SDK 传递引入的 `kaer-core` 提供。独立配置模型只需依赖 `meepio.kaer:kaer-core:0.2.0`。普通对象由调用方在客户端启动前显式登记。
 
 ```java
 class Policy {
@@ -217,7 +217,7 @@ kaer.load-balancer=round-robin
 
 ## 注册中心发现插件（可选）
 
-引入 `meepio.kaer:kaer-discovery:0.1.0`。插件通过现有的 `EndpointProvider` 扩展点接入，普通 Java、Spring 和 Spring Boot Starter 使用同一组部署配置，无需修改业务代码：
+引入 `meepio.kaer:kaer-discovery:0.2.0`。插件通过现有的 `EndpointProvider` 扩展点接入，普通 Java、Spring 和 Spring Boot Starter 使用同一组部署配置，无需修改业务代码：
 
 ```properties
 kaer.discovery.provider=meepio.kaer.discovery.DiscoveryEndpointProviderFactory
@@ -348,7 +348,7 @@ public final class KaerRegistryDiscoveryClient implements DiscoveryClient {
 
 ## 普通 Spring 应用接入
 
-引入 `meepio.kaer:kaer-spring:0.1.0`，在已注册的配置类上加 `@EnableKaerConfig`。例如，使用 Spring 的 `@PropertySource` 从类路径读取部署参数：
+引入 `meepio.kaer:kaer-spring:0.2.0`，在已注册的配置类上加 `@EnableKaerConfig`。例如，使用 Spring 的 `@PropertySource` 从类路径读取部署参数：
 
 ```java
 @Configuration
@@ -371,7 +371,7 @@ SDK 默认使用 TLS，启动等待 5000 毫秒。以 `kaer.cache-max-age-ms` �
 
 ## Spring Boot 应用接入
 
-依赖 `meepio.kaer:kaer-spring-boot-starter:0.1.0`，在应用的 application.properties 中声明：
+依赖 `meepio.kaer:kaer-spring-boot-starter:0.2.0`，在应用的 application.properties 中声明：
 
 ```properties
 spring.config.import=kaer:order
