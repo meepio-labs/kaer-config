@@ -398,7 +398,7 @@ try (KaerClient client = new KaerClient(
 
 普通 Java 可通过 subscribeOptional("experiments") 声明可选数据集。首次在线装入前 snapshot() 返回空映射，getString(key, defaultValue) 返回默认值。subscribe 和 KaerBootstrap.start 中的集仍为必需集，离线启动只恢复必需集。仅订阅可选集时 start 建立后台监听后即可返回。
 
-对启动后必须存在的键，使用 `order.getRequired("timeout")`。需要区分缺键和可选集未就绪时，使用 `find`，只有快照已装入且缺键时才返回 Optional.empty()。监听失败后可以读取 `order.health().notifyError`，修复原因后调用 `order.retryNotifications()`，通过重新读取 health() 确认追平。
+对启动后必须存在的键，使用 `order.getRequired("timeout")`。需要区分缺键和可选集未就绪时，使用 `find`，只有快照已装入且缺键时才返回 Optional.empty()。监听失败后可以读取 `order.health().notifyError`，修复原因后调用 `order.retryNotifications()`，通过重新读取 health() 确认追平。客户端默认还会在通知失败后按指数退避自动重试最近失败的接收者（`kaer.notify-retry-enabled` 默认 `true`、`kaer.notify-retry-base-ms` 默认 2000、`kaer.notify-retry-max-ms` 默认 60000、`kaer.notify-retry-max-attempts` 默认 5，`KaerBootstrap.Builder.notifyRetry(...)` 可覆盖）；重连成功后也会对仍有失败的配置集补偿一次。关闭 `kaer.notify-retry-enabled` 后不再自动补偿和重连对账，但仍可使用 `retryNotifications()` 或管理后台重推。重试只重放最近失败的监听器回调，不重新安装快照、不增加内容版本，监听器需要幂等。控制台实例列表和会话详情对在线“通知失败”实例提供“重新通知”，对应 `POST /api/data-sets/{dataSetId}/subscription-instances/notify-retry`（请求体 `{"ip":"...","instance":"...","boot":"..."}`，后两项可选）；控制面写入 `notify_retry` 请求后由持有匹配 Watch 连接的分发节点认领并下发 `Target.notify_token`，客户端识别新令牌后只重试本地失败回调。分发节点配置 `kaer.distribution.notify-retry-ttl-ms`（默认 30000）、`kaer.distribution.notify-retry-scan-ms`（默认 1000）、`kaer.distribution.notify-retry-batch-size`（默认 50），过期与历史清理由分发面维护任务完成。
 
 从旧版升级且依赖离线启动时，先保持服务端在线，让每个实例重新加载必需集并写入新的 .cache 文件。部署可按环境、集群及稳定灰度身份设置 kaer.cache-scope（例如 orders/product/east）；Java builder 对应 cacheScope(...)，原生部署也可设置 KAER_CACHE_SCOPE。新 scope 首次使用需在线加载。未设置 scope 时，不同环境使用不同的 kaer.cache-dir。SDK 在恢复时校验目录、实例、凭证、目标、内容及写入时间。
 
@@ -545,6 +545,12 @@ kaer.replica.token=${KAER_PEER_TOKEN}
 服务端同时按模块和包职责划分：`kaer-server-common` 提供 `auth`、`support`、共享 `release` 模型与快照、`instance` 在线状态和 `observability`；`kaer-control` 提供 `api`、`draft`、发布 `release` 和 `site`；`kaer-distributor` 提供 `distribution` 与实例维护定时任务。各模块继续使用 `meepio.kaer.server` 包路径，以保持内部可见性、现有测试导入和 Spring 组件扫描一致。存储层按 `mapper` 与 `model` 分包。`kaer-client` 暂保持单一包，`ChangeDispatcher`、`ObjectBindings`、`SnapshotCache` 等内部状态机依赖包私有可见性，拆包会把这些实现暴露为 public API。控制台当前只有 4 个类，协议模块是生成源码，均暂不增加层级。
 
 [正式架构设计](docs/架构设计.md)（v1.6，2026-12-24）补充了控制面/分发面进程拆分、当前通知链路与协议、`target_change` 增量游标与订阅索引协作、百分比/IP 灰度实现、可靠性机制和上线前已知边界。本实现已覆盖发布、订阅、灰度、审批、回滚、配置集撤销和只读副本的核心链路。企业 OIDC 登录与目录同步、完整租户/成员/RBAC 工作台、机房 ACK 汇总、自动故障切主、生产容量与灾备验收仍在设计范围内。协议支持整集发布、字段删除和配置集撤销墓碑；撤销目标携带 `revoked` 标记且版本固定为 0，客户端持久化离线墓碑并删除旧缓存，离线启动时拒绝恢复已撤销配置集并转入 `CACHE_REVOKED` 状态；已支持人工接管发布代次。
+### 通知失败自动补偿与状态报告对账
+
+客户端通知失败后先按 `kaer.notify-retry-base-ms`（默认 2000ms）到 `kaer.notify-retry-max-ms`（默认 60000ms）做最多 `kaer.notify-retry-max-attempts`（默认 5）次指数退避；快退避耗尽后默认继续按 `kaer.notify-retry-slow-ms`（默认 60000ms）慢速周期重试，直到成功、新版本覆盖或客户端关闭（`kaer.notify-retry-slow-enabled=false` 可关闭慢速阶段）。重连成功时仍会立即补偿一次。关闭 `kaer.notify-retry-enabled` 后不再自动补偿和重连对账，但仍可使用 `retryNotifications()` 或管理后台重推。重试只重放最近失败的监听器回调，不重新安装快照、不增加内容版本，监听器需要幂等。
+
+分发节点收到客户端上报（客户端每 10 秒心跳重发最近状态）时执行轻量对账：如果报告的 `generation/revision` 与连接已发送目标不一致，或 `applied` 未追上目标版本、`load_state=FAILED`、`error` 非空，则清除发送去重并重新下发当前 Target，由客户端按需重新调用 `GetSnapshot`；如果 `notify_error` 非空或 `notify_failed_version > 0`，则生成新的 `notify_token` 随 Target 下发，触发客户端重试本地失败回调。对账只读取连接内存状态，不查询数据库；重发间隔由 `kaer.distribution.reconcile-on-report-ms`（默认 10000ms）控制，自动重推令牌间隔由 `kaer.distribution.notify-retry-cooldown-ms`（默认 30000ms）控制。控制台实例列表和会话详情对在线“通知失败”实例提供“重新通知”，对应 `POST /api/data-sets/{dataSetId}/subscription-instances/notify-retry`，由 `notify_retry` 表与持有匹配 Watch 连接的分发节点认领后下发 `Target.notify_token`；过期与历史清理由分发面维护任务完成，相关指标为 `kaer.distribution.notify.retry.claimed`、`kaer.distribution.notify.retry.expired`。
+
 ### 控制台变更对比与实例 IP
 
 编辑字段时会按 key、格式和文本对比加载时的快照。发布记录可任选两个内容版本逐项比较。编辑期间控制台每 15 秒检查一次当前配置集修订，发现新发布时保留当前输入并提供远端差异入口。实例回报的客户端 IP 来自 gRPC 连接对端；穿过四层代理时可能显示代理地址。老报告在该客户端再次上报后补齐。升级已有 MySQL 库时先执行 kaer-storage/src/main/resources/migrations/mysql-add-instance-ip.sql 一次，再启动新版 Server。

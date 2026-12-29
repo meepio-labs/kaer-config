@@ -14,7 +14,8 @@
   </select>
 
   <select id="activeVersions" resultType="map">
-    SELECT client_ip AS IP, MIN(applied) AS MIN_APPLIED, MAX(applied) AS MAX_APPLIED
+    SELECT client_ip AS IP, MIN(applied) AS MIN_APPLIED, MAX(applied) AS MAX_APPLIED,
+      MAX(CASE WHEN notify_error &lt;&gt; '' OR notify_failed_version &gt; 0 THEN 1 ELSE 0 END) AS NOTIFY_FAILED
     FROM instance_report WHERE scope=#{scope} AND name=#{dataSetId}
       AND connected=true
       AND seen &gt;= TIMESTAMPADD(SECOND,-#{windowSeconds},CURRENT_TIMESTAMP)
@@ -32,6 +33,16 @@
       AND connected=true
       AND seen &gt;= TIMESTAMPADD(SECOND, -#{windowSeconds}, CURRENT_TIMESTAMP)
       AND client_ip IS NOT NULL AND client_ip &lt;&gt; '' ORDER BY client_ip
+  </select>
+  <select id="activeNotifyFailures" resultType="map">
+    SELECT <include refid="columns"/> FROM instance_report
+    WHERE scope=#{scope} AND name=#{dataSetId} AND client_ip=#{ip}
+      AND connected=true
+      AND seen &gt;= TIMESTAMPADD(SECOND, -#{windowSeconds}, CURRENT_TIMESTAMP)
+      AND (notify_error &lt;&gt; '' OR notify_failed_version &gt; 0)
+      <if test="instance != null">AND instance=#{instance}</if>
+      <if test="boot != null">AND boot=#{boot}</if>
+    ORDER BY seen DESC, instance DESC, boot DESC
   </select>
   <select id="offlineReports" resultType="map">
     SELECT <include refid="columns"/> FROM instance_report

@@ -59,7 +59,8 @@ public final class KaerConfig {
     /** 当前配置集是否已被服务端撤销；撤销后快照为空且不再有可用配置正文。 */
     public boolean isRevoked() { return client.isRevoked(dataSetId); }
 
-    /** 手动补偿。任务到达本集队尾时，每个仍失败的接收者各重试一次最近的失败调用。
+    /** 立即补偿一次。任务到达本集队尾时，每个仍失败的接收者各重试一次最近的失败调用。
+     * 默认在通知失败后按指数退避自动补偿；该方法可立即触发并重置自动补偿计数。
      * 同一个事件可能再次进入业务代码，监听器应支持幂等。补偿不会安装快照或增加内容版本。 */
     public void retryNotifications() { client.retryNotifications(dataSetId); }
 

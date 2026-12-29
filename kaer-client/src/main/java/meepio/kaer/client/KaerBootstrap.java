@@ -27,6 +27,11 @@ public final class KaerBootstrap implements AutoCloseable {
         private boolean tls = true;
         private Path cacheDir = Paths.get(".kaer-cache");
         private long timeout = 5000, cacheAge;
+        private Boolean notifyRetryEnabled;
+        private long notifyRetryBaseMillis = 2000, notifyRetryMaxMillis = 60000;
+        private int notifyRetryMaxAttempts = 5;
+        private Boolean notifyRetrySlowEnabled;
+        private long notifyRetrySlowMillis = 60000;
         private final Collection<String> required = new ArrayList<>(), optional = new ArrayList<>();
 
         private Builder() {}
@@ -54,12 +59,37 @@ public final class KaerBootstrap implements AutoCloseable {
             return this;
         }
 
+        /** 调整通知失败后的本地自动补偿；默认开启、2s 起步指数退避、最多 5 次。 */
+        public Builder notifyRetry(boolean enabled, Duration baseDelay, Duration maxDelay, int maxAttempts) {
+            if (baseDelay == null || maxDelay == null || baseDelay.toMillis() < 1
+                    || maxDelay.toMillis() < baseDelay.toMillis() || maxAttempts < 1)
+                throw new IllegalArgumentException("invalid notify retry policy");
+            notifyRetryEnabled = enabled;
+            notifyRetryBaseMillis = baseDelay.toMillis();
+            notifyRetryMaxMillis = maxDelay.toMillis();
+            notifyRetryMaxAttempts = maxAttempts;
+            return this;
+        }
+
+        /** 调整快退避耗尽后的慢速周期重试；默认开启、每 60s 重试一次直到成功。 */
+        public Builder notifyRetrySlow(boolean enabled, Duration interval) {
+            if (interval == null || interval.toMillis() < 1)
+                throw new IllegalArgumentException("invalid notify slow retry interval");
+            notifyRetrySlowEnabled = enabled;
+            notifyRetrySlowMillis = interval.toMillis();
+            return this;
+        }
+
         public KaerBootstrap buildAndStart() throws Exception {
             if (endpoints == null || token == null || token.trim().isEmpty() || instance == null)
                 throw new IllegalArgumentException("endpointProvider, token and instance are required");
-            return subscribeAndStart(new KaerClient(endpoints, token, instance, tls, cacheDir,
-                    EndpointLoadBalancers.random(), cacheScope),
-                    required, optional, timeout, cacheAge);
+            KaerClient client = new KaerClient(endpoints, token, instance, tls, cacheDir,
+                    EndpointLoadBalancers.random(), cacheScope);
+            if (notifyRetryEnabled != null)
+                client.notifyRetryPolicy(notifyRetryEnabled, notifyRetryBaseMillis, notifyRetryMaxMillis, notifyRetryMaxAttempts);
+            if (notifyRetrySlowEnabled != null)
+                client.notifyRetrySlowPolicy(notifyRetrySlowEnabled, notifyRetrySlowMillis);
+            return subscribeAndStart(client, required, optional, timeout, cacheAge);
         }
     }
 

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="meepio.kaer.storage.mapper.NotifyRetryMapper">
+  <insert id="insert">
+    INSERT INTO notify_retry(id, scope, name, instance, boot, client_ip, token, status,
+      requested_by, requested_at, delivered_by, delivered_at)
+    VALUES(#{id}, #{scope}, #{dataSetId}, #{instance}, #{boot}, #{clientIp}, #{token}, #{status},
+      #{requestedBy}, #{requestedAt}, #{deliveredBy}, #{deliveredAt})
+  </insert>
+
+  <select id="pending" resultType="meepio.kaer.storage.model.NotifyRetryRow">
+    SELECT id, scope, name AS dataSetId, instance, boot, client_ip AS clientIp, token, status,
+      requested_by AS requestedBy, requested_at AS requestedAt, delivered_by AS deliveredBy,
+      delivered_at AS deliveredAt
+    FROM notify_retry
+    WHERE scope=#{scope} AND status='PENDING' AND requested_at &gt;= #{since}
+    ORDER BY requested_at ASC, id ASC LIMIT #{limit}
+  </select>
+
+  <update id="claim">
+    UPDATE notify_retry SET status='DELIVERED', delivered_by=#{nodeId}, delivered_at=#{now}
+    WHERE id=#{id} AND status='PENDING'
+  </update>
+
+  <update id="expire">
+    UPDATE notify_retry SET status='EXPIRED'
+    WHERE status='PENDING' AND requested_at &lt; #{before}
+  </update>
+
+  <delete id="purge">
+    DELETE FROM notify_retry
+    WHERE status &lt;&gt; 'PENDING' AND requested_at &lt; #{before}
+    LIMIT 500
+  </delete>
+</mapper>

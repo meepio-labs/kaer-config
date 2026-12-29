@@ -47,5 +47,18 @@ public final class Targets {
         return target != null && target.getRevoked();
     }
 
+    /**
+     * 判断两个目标除 {@code notify_token} 外是否完全一致。
+     *
+     * <p>手动重推只改变 notify_token，配置身份、计划修订和内容摘要必须保持不变；
+     * 快照拉取校验也用此方法忽略重推令牌，避免快照响应与请求目标因令牌差异被误判。</p>
+     */
+    public static boolean sameIdentity(Wire.Target left, Wire.Target right) {
+        if (left == right) return true;
+        if (left == null || right == null) return false;
+        return left.toBuilder().clearNotifyToken().build()
+                .equals(right.toBuilder().clearNotifyToken().build());
+    }
+
     private Targets() {}
 }

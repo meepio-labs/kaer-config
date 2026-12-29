@@ -22,6 +22,11 @@ public interface InstanceMapper {
     /** 当前配置集在线会话的去重地址。 */
     List<String> onlineIps(@Param("scope") String scope, @Param("dataSetId") String dataSetId, @Param("windowSeconds") int windowSeconds);
 
+    /** 查询指定 IP 下在线且存在通知失败记录的会话，供管理后台手动重推使用。 */
+    List<Map<String, Object>> activeNotifyFailures(@Param("scope") String scope, @Param("dataSetId") String dataSetId,
+            @Param("ip") String ip, @Param("windowSeconds") int windowSeconds,
+            @Param("instance") String instance, @Param("boot") String boot);
+
     /** 按页读取已超时的启动会话，避免一次加载全部历史。 */
     List<Map<String, Object>> offlineReports(@Param("scope") String scope, @Param("dataSetId") String dataSetId,
             @Param("windowSeconds") int windowSeconds, @Param("offset") long offset);

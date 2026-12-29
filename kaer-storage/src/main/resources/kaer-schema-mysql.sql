@@ -114,3 +114,12 @@ CREATE TABLE IF NOT EXISTS delivery_ip (
  scope VARCHAR(256) NOT NULL, name VARCHAR(128) NOT NULL, revision BIGINT NOT NULL, ip VARCHAR(64) NOT NULL,
  PRIMARY KEY(scope,name,revision,ip)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+-- 管理后台手动触发的通知重推请求，一行对应一个在线启动会话，由分发节点轮询消费。
+CREATE TABLE IF NOT EXISTS notify_retry (
+ id VARCHAR(36) PRIMARY KEY, scope VARCHAR(256) NOT NULL, name VARCHAR(128) NOT NULL,
+ instance VARCHAR(128) NOT NULL, boot VARCHAR(128) NOT NULL, client_ip VARCHAR(64) NOT NULL DEFAULT '',
+ token VARCHAR(64) NOT NULL, status VARCHAR(16) NOT NULL, requested_by VARCHAR(64) NOT NULL DEFAULT '',
+ requested_at BIGINT NOT NULL, delivered_by VARCHAR(128) NOT NULL DEFAULT '', delivered_at BIGINT NOT NULL DEFAULT 0,
+ INDEX idx_notify_retry_pending (status, scope, requested_at), INDEX idx_notify_retry_cleanup (requested_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
