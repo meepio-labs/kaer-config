@@ -1,0 +1,60 @@
+README.md
+  h_3407f4a8b1f0e2 15,52-53,87-88,135,137-138,178,220,351,374
+docs/客户端接入指南.html
+  h_3407f4a8b1f0e2 1,29,61,94,127,133
+docs/核心能力.html
+  h_3407f4a8b1f0e2 1
+kaer-client/pom.xml
+  h_3407f4a8b1f0e2 3
+kaer-console/package-lock.json
+  h_3407f4a8b1f0e2 3,9
+kaer-console/package.json
+  h_3407f4a8b1f0e2 2
+kaer-console/pom.xml
+  h_3407f4a8b1f0e2 3
+kaer-console/src/main/resources/static/docs/capabilities.html
+  h_3407f4a8b1f0e2 1
+kaer-console/src/main/resources/static/docs/integration.html
+  h_3407f4a8b1f0e2 1,29,61,94,127,133
+kaer-control/pom.xml
+  h_3407f4a8b1f0e2 3
+kaer-core/pom.xml
+  h_3407f4a8b1f0e2 3
+kaer-debug-client/pom.xml
+  h_3407f4a8b1f0e2 3
+kaer-discovery/pom.xml
+  h_3407f4a8b1f0e2 3
+kaer-distributor/pom.xml
+  h_3407f4a8b1f0e2 3
+kaer-native-demo/pom.xml
+  h_3407f4a8b1f0e2 3
+kaer-protocol/pom.xml
+  h_3407f4a8b1f0e2 3
+kaer-server-common/pom.xml
+  h_3407f4a8b1f0e2 3
+kaer-server/pom.xml
+  h_3407f4a8b1f0e2 3
+kaer-spring-boot-starter/pom.xml
+  h_3407f4a8b1f0e2 3
+kaer-spring/pom.xml
+  h_3407f4a8b1f0e2 3
+kaer-storage/pom.xml
+  h_3407f4a8b1f0e2 3
+kaer-weaver-discovery/pom.xml
+  h_3407f4a8b1f0e2 3
+kaer-weaver-spring-boot-starter/pom.xml
+  h_3407f4a8b1f0e2 3
+pom.xml
+  h_3407f4a8b1f0e2 4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2126456da124b5b1f30bc056bad13f180fc987f9",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
