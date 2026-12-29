@@ -1,0 +1,68 @@
+README.md
+  h_3407f4a8b1f0e2 401,548-553
+kaer-client/src/main/java/meepio/kaer/client/ClientDeployment.java
+  h_3407f4a8b1f0e2 34-49,55-63,77-79
+kaer-client/src/main/java/meepio/kaer/client/KaerBootstrap.java
+  h_3407f4a8b1f0e2 30-34,62-82,86-92
+kaer-client/src/main/java/meepio/kaer/client/KaerClient.java
+  h_3407f4a8b1f0e2 65-74,86-90,120-151,154-184,197-198,201-202,207-259,571,644,648-651,670,676-689,787,1029-1030,1059,1110
+kaer-client/src/main/java/meepio/kaer/client/KaerConfig.java
+  h_3407f4a8b1f0e2 62-63
+kaer-client/src/test/java/meepio/kaer/client/NotificationRetryTest.java
+  h_3407f4a8b1f0e2 1-277
+kaer-console/src/ApplicationInstances.vue
+  h_3407f4a8b1f0e2 10-11,31,41-60,155,163,184,193
+kaer-console/src/main/resources/static/assets/index-CY0sC5EN.css
+  h_3407f4a8b1f0e2 1
+kaer-console/src/main/resources/static/assets/index-D-UGZYJs.js
+  h_3407f4a8b1f0e2 1-3,5-9,11-12,15-17,20,22-27,29-37,41-42,44-45,47-49,51-52,54-55,57,62-74,76-84,99,102-103,105-106,108-109,114-115,117,122,124-125,127,129,131-136
+kaer-console/src/main/resources/static/docs/integration.html
+  h_3407f4a8b1f0e2 127,133-140,166
+kaer-console/src/main/resources/static/index.html
+  h_3407f4a8b1f0e2 2-3
+kaer-control/src/main/java/meepio/kaer/server/api/ApplicationInstances.java
+  h_3407f4a8b1f0e2 4,7,12-13,37-42,44-46,48,67-135
+kaer-distributor/src/main/java/meepio/kaer/server/distribution/Distribution.java
+  h_3407f4a8b1f0e2 21,23,184-185,219-230,288,299,630-631,769-773,1013-1049,1311-1315,1389-1391,1404,1667-1765,1887,1892-1894,1901-1905,1987-1992
+kaer-distributor/src/main/java/meepio/kaer/server/distribution/NotifyRetryMaintenance.java
+  h_3407f4a8b1f0e2 1-58
+kaer-protocol/src/main/java/meepio/kaer/protocol/Targets.java
+  h_3407f4a8b1f0e2 50-62
+kaer-protocol/src/main/java/meepio/kaer/protocol/Wire.java
+  h_3407f4a8b1f0e2 3125-3146,3167,3332-3380,3413-3415,3447-3449,3477-3478,3506-3507,3649,3701-3703,3772-3776,3833-3837,4182-4278,5155-5164,5187
+kaer-protocol/src/main/proto/kaer.proto
+  h_3407f4a8b1f0e2 48-50
+kaer-protocol/src/test/java/meepio/kaer/protocol/TargetsTest.java
+  h_3407f4a8b1f0e2 84-96
+kaer-server-common/src/main/java/meepio/kaer/server/observability/KaerMetrics.java
+  h_3407f4a8b1f0e2 181-184,320-321,577-580
+kaer-server/src/test/java/meepio/kaer/server/site/NotifyRetryIntegrationTest.java
+  h_3407f4a8b1f0e2 1-308
+kaer-spring/src/main/java/meepio/kaer/spring/KaerSpringBootstrap.java
+  h_3407f4a8b1f0e2 74-81
+kaer-storage/src/main/java/meepio/kaer/storage/mapper/InstanceMapper.java
+  h_3407f4a8b1f0e2 25-29
+kaer-storage/src/main/java/meepio/kaer/storage/mapper/NotifyRetryMapper.java
+  h_3407f4a8b1f0e2 1-23
+kaer-storage/src/main/java/meepio/kaer/storage/model/NotifyRetryRow.java
+  h_3407f4a8b1f0e2 1-11
+kaer-storage/src/main/resources/kaer-schema-mysql.sql
+  h_3407f4a8b1f0e2 117-125
+kaer-storage/src/main/resources/kaer-schema.sql
+  h_3407f4a8b1f0e2 157-166
+kaer-storage/src/main/resources/meepio/kaer/storage/mapper/InstanceMapper.xml
+  h_3407f4a8b1f0e2 17-18,37-46
+kaer-storage/src/main/resources/meepio/kaer/storage/mapper/NotifyRetryMapper.xml
+  h_3407f4a8b1f0e2 1-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6338f14bfc7c0143efaef27c5de3adc3c12c73ba",
+  "prompts": {},
+  "humans": {
+    "h_3407f4a8b1f0e2": {
+      "author": "linzixiang199141 <45085325+linzixiang199141@users.noreply.github.com>"
+    }
+  }
+}
