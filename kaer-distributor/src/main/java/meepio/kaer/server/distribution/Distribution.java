@@ -18,7 +18,9 @@ import io.grpc.*;
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
 import io.grpc.stub.*;
 import meepio.kaer.protocol.*;
+import meepio.kaer.storage.mapper.NotifyRetryMapper;
 import meepio.kaer.storage.mapper.ReleaseMapper;
+import meepio.kaer.storage.model.NotifyRetryRow;
 import meepio.kaer.storage.model.WatchSessionTouch;
 import java.io.File;
 import java.net.InetSocketAddress;
@@ -179,6 +181,8 @@ public class Distribution implements ServerInterceptor {
     private final NodeIdentity nodeIdentity;
     /** Watch 连接级会话目录持久化入口。 */
     private final WatchSessionService watchSessions;
+    /** 管理后台手动通知重推请求的数据访问入口。 */
+    private final NotifyRetryMapper notifyRetries;
     /** 记录连接、订阅、目标下发、轮询、快照拉取和实例上报指标。 */
     private final KaerMetrics metrics;
     /** 进程内分发变更事件总线，用于在数据库事务提交后提前唤醒本机订阅。 */
@@ -212,6 +216,18 @@ public class Distribution implements ServerInterceptor {
     @Value("${kaer.distribution.notify-jitter-ms:200}") long notifyJitterMillis = 200;
     /** 全量核对间隔毫秒，兜底下行流短暂不可写或索引异常造成的遗漏通知。 */
     @Value("${kaer.distribution.reconcile-ms:30000}") long reconcileMillis = 30000;
+    /** 手动重推请求有效期毫秒；超过该时间仍未被在线连接消费的请求自动过期。 */
+    @Value("${kaer.distribution.notify-retry-ttl-ms:30000}") long notifyRetryTtlMillis = 30000;
+    /** 单轮轮询每个工作空间最多读取的重推请求数。 */
+    @Value("${kaer.distribution.notify-retry-batch-size:50}") int notifyRetryBatchSize = 50;
+    /** 重推请求扫描最小间隔毫秒，避免每次轮询都重复查询数据库。 */
+    @Value("${kaer.distribution.notify-retry-scan-ms:1000}") long notifyRetryScanMillis = 1000;
+    /** 客户端状态报告触发的目标重发最小间隔毫秒；0 表示不限制，仅建议测试使用。 */
+    @Value("${kaer.distribution.reconcile-on-report-ms:10000}") long reconcileOnReportMillis = 10000;
+    /** 客户端上报通知失败后自动下发重推令牌的最小间隔毫秒。 */
+    @Value("${kaer.distribution.notify-retry-cooldown-ms:30000}") long notifyRetryCooldownMillis = 30000;
+    /** 上一次扫描重推请求的时间，只由调度线程读写。 */
+    private long lastNotifyRetryScanAt;
     /** 目标通知分发线程数，默认两个线程隔离不同连接的下行写入。 */
     @Value("${kaer.distribution.dispatch-threads:2}") int dispatchThreads = 2;
     /** 分发队列容量；队列满时保留 pending 标记，由下一轮轮询继续重试。 */
@@ -269,7 +285,7 @@ public class Distribution implements ServerInterceptor {
     public Distribution(SnapshotService snapshots, TargetPlanCache plans, PresenceService instances,
                         Access access, ReleaseMapper releases, ReportRetention retention, KaerMetrics metrics,
                         DistributionChangeBus changeBus, NodeIdentity nodeIdentity,
-                        WatchSessionService watchSessions) {
+                        WatchSessionService watchSessions, NotifyRetryMapper notifyRetries) {
         this.snapshots = snapshots;
         this.plans = plans;
         this.instances = instances;
@@ -280,6 +296,7 @@ public class Distribution implements ServerInterceptor {
         this.changeBus = changeBus;
         this.nodeIdentity = nodeIdentity;
         this.watchSessions = watchSessions;
+        this.notifyRetries = notifyRetries;
     }
 
     /** 创建固定数量的通知抖动桶；每个桶只存放待提交连接引用，不持有额外定时任务。 */
@@ -610,7 +627,8 @@ public class Distribution implements ServerInterceptor {
             String scope = SCOPE.get();
             TargetPlan plan = plans.get(scope, request.getDataSetId());
             Wire.Target current = plan == null ? null : plan.target(INSTANCE.get(), CLIENT_IP.get());
-            if (current == null || !current.equals(request)) {
+            // 手动重推令牌只影响客户端是否重放回调，不属于快照内容身份；校验目标时忽略该字段。
+            if (current == null || !Targets.sameIdentity(current, request)) {
                 metrics.snapshotTargetMismatch();
                 metrics.snapshotFetchFailed(System.nanoTime() - started);
                 failureRecorded = true;
@@ -748,6 +766,11 @@ public class Distribution implements ServerInterceptor {
             }
             drainReconcileBatch();
             drainRetryBatch();
+            try {
+                drainNotifyRetries();
+            } catch (RuntimeException e) {
+                LOG.warn("notify retry scan failed", e);
+            }
             updateSchedulerMetrics();
         } catch (RuntimeException e) {
             success = false;
@@ -985,6 +1008,43 @@ public class Distribution implements ServerInterceptor {
         retryQueueSize.incrementAndGet();
         retryQueue.offer(watch);
         metrics.setRetryQueue(retryQueueSize.get());
+    }
+
+    /**
+     * 扫描本节点活跃工作空间的手动重推请求，匹配本机 Watch 后认领并下发重推令牌。
+     *
+     * <p>控制面只写请求表，不直接访问客户端连接；每个分发节点只处理本机活跃工作空间，
+     * 匹配不到连接的请求保持待消费状态，由持有连接的节点或后续轮询继续处理，超时后自动过期。</p>
+     */
+    private void drainNotifyRetries() {
+        if (stopped.get() || activeScopes.isEmpty()) return;
+        long now = System.currentTimeMillis();
+        long interval = Math.max(10L, Math.max(pollMillis, notifyRetryScanMillis));
+        if (now - lastNotifyRetryScanAt < interval) return;
+        lastNotifyRetryScanAt = now;
+        long since = now - Math.max(1L, notifyRetryTtlMillis);
+        int limit = Math.max(1, notifyRetryBatchSize);
+        for (String scope : new ArrayList<>(activeScopes.keySet())) {
+            if (stopped.get()) return;
+            for (NotifyRetryRow row : notifyRetries.pending(scope, since, limit)) {
+                deliverNotifyRetry(row, now);
+            }
+        }
+    }
+
+    /** 把一条重推请求匹配到本机持有的 Watch；CAS 认领成功后才下发，避免多节点重复消费。 */
+    private void deliverNotifyRetry(NotifyRetryRow row, long now) {
+        if (row == null || row.id == null || row.scope == null || row.dataSetId == null
+                || row.instance == null || row.boot == null || row.token == null || row.token.isEmpty()) return;
+        List<Watch> matches = new ArrayList<>();
+        for (Watch watch : watches) {
+            if (watch.matchesNotifyRetry(row)) matches.add(watch);
+        }
+        if (matches.isEmpty()) return;
+        if (notifyRetries.claim(row.id, nodeIdentity.nodeId(), now) != 1) return;
+        metrics.notifyRetryClaimed();
+        LOG.info("notify retry claimed id={} scope={} set={} instance={}", row.id, row.scope, row.dataSetId, row.instance);
+        for (Watch watch : matches) watch.markNotifyRetry(row.dataSetId, row.token);
     }
 
     /** 以常数时间刷新调度队列、重试队列、全量核对队列和变更游标仪表，不再每秒全量遍历在线连接。 */
@@ -1248,6 +1308,11 @@ public class Distribution implements ServerInterceptor {
         private final Set<String> subscribed = new LinkedHashSet<>();
         /** 每个集在本连接上最后成功发出的目标，仅用于去重；生效进度由客户端另行上报。 */
         private final Map<String, Wire.Target> sent = new HashMap<>();
+        /** 等待下发的强制重推令牌，按配置集保存；普通计划变更不携带该令牌。 */
+        private final Map<String, String> notifyRetryTokens = new HashMap<>();
+        /** 上报状态对账时记录的目标重发/自动重推时间，按配置集限流避免重复触发。 */
+        private final Map<String, Long> lastTargetReconcileNanos = new HashMap<>();
+        private final Map<String, Long> lastNotifyRetryNanos = new HashMap<>();
         /** 已收到变更但尚未成功发送目标的配置集，使用插入顺序保证每批轮转公平。 */
         private final LinkedHashSet<String> pending = new LinkedHashSet<>();
         /** 是否已有分发任务排队或正在执行，保证同一连接同一时刻只有一个刷新任务。 */
@@ -1321,6 +1386,9 @@ public class Distribution implements ServerInterceptor {
                 subscribed.addAll(next);
                 pending.retainAll(next);
                 sent.keySet().retainAll(next);
+                notifyRetryTokens.keySet().retainAll(next);
+                lastTargetReconcileNanos.keySet().retainAll(next);
+                lastNotifyRetryNanos.keySet().retainAll(next);
                 // 订阅索引与 subscribed 集合在同一临界区内更新，避免关闭回调与新增订阅交错导致残留索引。
                 for (String dataSetId : removed) unregister(this, dataSetId);
                 for (String dataSetId : added) register(this, dataSetId);
@@ -1333,6 +1401,7 @@ public class Distribution implements ServerInterceptor {
             offerReport(report);
             if (!added.isEmpty()) metrics.subscriptionsAdded(added.size());
             if (!removed.isEmpty()) metrics.subscriptionsRemoved(removed.size());
+            reconcileReport(report);
             if (!added.isEmpty() || hasPending()) requestOrQueue();
         }
 
@@ -1595,6 +1664,105 @@ public class Distribution implements ServerInterceptor {
             requestOrQueue(true);
         }
 
+        /** 判断该连接是否匹配重推请求的目标会话；实例与 boot 必须一致，IP 只作辅助校验。 */
+        boolean matchesNotifyRetry(NotifyRetryRow row) {
+            synchronized (this) {
+                if (closed || !scope.equals(row.scope) || !instance.equals(row.instance)
+                        || !subscribed.contains(row.dataSetId)) return false;
+                if (!row.boot.equals(sessionBoot)) return false;
+                return row.clientIp == null || row.clientIp.isEmpty() || clientIp == null || clientIp.isEmpty()
+                        || row.clientIp.equals(clientIp);
+            }
+        }
+
+        /** 标记该配置集需要下发带重推令牌的目标；令牌不改变配置身份，只触发客户端本地重试失败回调。 */
+        void markNotifyRetry(String dataSetId, String token) {
+            synchronized (this) {
+                if (closed || !subscribed.contains(dataSetId)) return;
+                notifyRetryTokens.put(dataSetId, token);
+                int beforePending = pending.size();
+                pending.add(dataSetId);
+                pendingChanged(beforePending);
+                wakeAgain.set(true);
+            }
+            requestOrQueue(true);
+        }
+
+        /**
+         * 利用客户端状态报告做轻量对账：目标落后或拉取/应用失败时强制重发当前目标；
+         * 通知失败时按冷却下发新的重推令牌，触发客户端本地重试失败回调。
+         *
+         * <p>只读取连接内存中的已发送目标与上报状态，不访问数据库；每个配置集分别按
+         * reconcile-on-report-ms 和 notify-retry-cooldown-ms 限流，避免重复报告造成推送风暴。</p>
+         */
+        private void reconcileReport(Wire.ClientReport report) {
+            if (report == null || report.getSubscriptionsList().isEmpty()) return;
+            List<String> forceResend = new ArrayList<>();
+            Map<String, String> retryTokens = new HashMap<>();
+            synchronized (this) {
+                if (closed || stopped.get()) return;
+                long now = System.nanoTime();
+                long targetCooldown = TimeUnit.MILLISECONDS.toNanos(Math.max(0L, reconcileOnReportMillis));
+                long notifyCooldown = TimeUnit.MILLISECONDS.toNanos(Math.max(0L, notifyRetryCooldownMillis));
+                for (Wire.Subscription sub : report.getSubscriptionsList()) {
+                    String dataSetId = sub.getDataSetId();
+                    if (!subscribed.contains(dataSetId)) continue;
+                    Wire.Target previous = sent.get(dataSetId);
+                    // 尚未下发过目标时由首次订阅流程负责发送，无需按报告重复触发。
+                    boolean behind = false;
+                    if (previous != null) {
+                        if (sub.getGeneration() != previous.getGeneration()
+                                || sub.getRevision() != previous.getRevision()) {
+                            behind = true;
+                        } else if (previous.getRevoked()) {
+                            behind = !"REVOKED".equals(sub.getLoadState());
+                        } else {
+                            behind = sub.getApplied() != previous.getVersion()
+                                    || "FAILED".equals(sub.getLoadState())
+                                    || !sub.getError().isEmpty();
+                        }
+                    }
+                    if (behind && !pending.contains(dataSetId)
+                            && cooldownElapsed(lastTargetReconcileNanos, dataSetId, now, targetCooldown)) {
+                        lastTargetReconcileNanos.put(dataSetId, now);
+                        forceResend.add(dataSetId);
+                    }
+                    boolean notifyFailed = !sub.getNotifyError().isEmpty() || sub.getNotifyFailedVersion() > 0;
+                    if (notifyFailed) {
+                        // 首次发现失败只记录起点，等待冷却后再由服务端兜底重推，避免与客户端本地快退避重复。
+                        Long last = lastNotifyRetryNanos.get(dataSetId);
+                        if (last == null) lastNotifyRetryNanos.put(dataSetId, now);
+                        if (notifyCooldown == 0L || (last != null && now - last >= notifyCooldown)) {
+                            lastNotifyRetryNanos.put(dataSetId, now);
+                            retryTokens.put(dataSetId, UUID.randomUUID().toString());
+                        }
+                    }
+                }
+            }
+            for (String dataSetId : forceResend) reconcileResend(dataSetId);
+            for (Map.Entry<String, String> entry : retryTokens.entrySet())
+                markNotifyRetry(entry.getKey(), entry.getValue());
+        }
+
+        /** 判断某个配置集最近一次对账动作是否已超过冷却时间。 */
+        private boolean cooldownElapsed(Map<String, Long> last, String dataSetId, long now, long cooldown) {
+            Long previous = last.get(dataSetId);
+            return previous == null || now - previous >= cooldown;
+        }
+
+        /** 状态报告显示客户端未追上目标时清除发送去重并重新排队，让当前目标再次下发。 */
+        void reconcileResend(String dataSetId) {
+            synchronized (this) {
+                if (closed || !subscribed.contains(dataSetId)) return;
+                sent.remove(dataSetId);
+                int beforePending = pending.size();
+                pending.add(dataSetId);
+                pendingChanged(beforePending);
+                wakeAgain.set(true);
+            }
+            requestOrQueue(true);
+        }
+
         /** 标记当前全部订阅需要重新计算目标，用于全量核对和站点级变更。 */
         void markAllPending() {
             synchronized (this) {
@@ -1716,16 +1884,25 @@ public class Distribution implements ServerInterceptor {
                 for (int i = 0; i < batch.size(); i++) {
                     String dataSetId = batch.get(i);
                     Wire.Target target;
+                    String retryToken;
                     try {
                         // 计划缓存按配置集共享，同一连接仅做内存目标计算，不再逐连接查询数据库。
                         TargetPlan plan = plans.get(scope, dataSetId);
                         target = plan == null ? null : plan.target(instance, clientIp);
+                        synchronized (this) { retryToken = notifyRetryTokens.get(dataSetId); }
+                        if (target != null && retryToken != null && !retryToken.isEmpty())
+                            target = target.toBuilder().setNotifyToken(retryToken).build();
                     } catch (RuntimeException e) {
                         LOG.warn("target plan query failed for {}/{}", scope, dataSetId, e);
                         deferToPoll = true;
                         return;
                     }
                     SendOutcome outcome = sendTarget(dataSetId, target);
+                    if (outcome == SendOutcome.CONTINUE && retryToken != null) {
+                        synchronized (this) {
+                            if (retryToken.equals(notifyRetryTokens.get(dataSetId))) notifyRetryTokens.remove(dataSetId);
+                        }
+                    }
                     if (outcome == SendOutcome.DEFER) {
                         // 当前配置集在 takeBatch 中已被移出 pending，需要连同后续项一起放回队尾重试。
                         nextIndex = i;
@@ -1807,7 +1984,12 @@ public class Distribution implements ServerInterceptor {
                     if (closed) return SendOutcome.STOP;
                     if (!subscribed.contains(dataSetId)) return SendOutcome.SKIP;
                     Wire.Target previous = sent.get(dataSetId);
-                    if (target == null || Targets.sameDelivery(previous, target)) return SendOutcome.SKIP;
+                    if (target == null) return SendOutcome.SKIP;
+                    if (Targets.sameDelivery(previous, target)) {
+                        String nextToken = target.getNotifyToken();
+                        // 普通目标（无令牌）不因历史令牌差异重复下发；新令牌才需要发送以触发客户端补偿。
+                        if (nextToken.isEmpty() || nextToken.equals(previous.getNotifyToken())) return SendOutcome.SKIP;
+                    }
                 }
                 ServerCallStreamObserver<?> downstream = (ServerCallStreamObserver<?>) out;
                 if (!downstream.isReady()) {

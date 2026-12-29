@@ -71,6 +71,14 @@ final class KaerSpringBootstrap implements BeanFactoryPostProcessor, Application
                     Paths.get(env.getProperty("kaer.cache-dir", ".kaer-cache")),
                     EndpointLoadBalancers.named(env.getProperty("kaer.load-balancer","random")),
                     env.getProperty("kaer.cache-scope", ""));
+            client.notifyRetryPolicy(
+                    env.getProperty("kaer.notify-retry-enabled", Boolean.class, true),
+                    env.getProperty("kaer.notify-retry-base-ms", Long.class, 2000L),
+                    env.getProperty("kaer.notify-retry-max-ms", Long.class, 60000L),
+                    env.getProperty("kaer.notify-retry-max-attempts", Integer.class, 5));
+            client.notifyRetrySlowPolicy(
+                    env.getProperty("kaer.notify-retry-slow-enabled", Boolean.class, true),
+                    env.getProperty("kaer.notify-retry-slow-ms", Long.class, 60000L));
             sources = new KaerSpringSources(client, required, optional);
             MutablePropertySources properties = env.getPropertySources();
             for (PropertySource<?> source : sources.getPropertySources()) {

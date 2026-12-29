@@ -81,4 +81,17 @@ public class TargetsTest {
         assertFalse(Targets.sameContent(first, target("orders", 1, 6, 0, "")));
         assertFalse(Targets.sameContent(target("orders", 1, 6, 0, ""), first));
     }
+
+    /** 重推令牌不属于配置投递身份，也不能被快照正文一致性判断当作内容变化。 */
+    @Test public void notifyTokenDoesNotChangeDeliveryIdentityOrContent() {
+        Wire.Target plain = target("orders", 1, 5, 10, "digest-a");
+        Wire.Target retried = plain.toBuilder().setNotifyToken("retry-1").build();
+        assertTrue(Targets.sameDelivery(plain, retried));
+        assertTrue(Targets.sameContent(plain, retried));
+        assertTrue(Targets.sameIdentity(plain, retried));
+        assertFalse(Targets.sameIdentity(plain, target("orders", 1, 6, 10, "digest-a")));
+        assertFalse(Targets.sameIdentity(retried, target("orders", 1, 5, 11, "digest-a")));
+        assertFalse(Targets.sameIdentity(plain, null));
+        assertTrue(Targets.sameIdentity(null, null));
+    }
 }

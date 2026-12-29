@@ -154,3 +154,13 @@ CREATE TABLE IF NOT EXISTS delivery_ip (
  PRIMARY KEY(scope,name,revision,ip)
 );
 CREATE INDEX IF NOT EXISTS idx_delivery_status ON delivery_plan(scope,durability,name,revision);
+
+-- 管理后台手动触发的通知重推请求，一行对应一个在线启动会话，由分发节点轮询消费。
+CREATE TABLE IF NOT EXISTS notify_retry (
+ id VARCHAR(36) PRIMARY KEY, scope VARCHAR(256) NOT NULL, name VARCHAR(128) NOT NULL,
+ instance VARCHAR(128) NOT NULL, boot VARCHAR(128) NOT NULL, client_ip VARCHAR(64) NOT NULL DEFAULT '',
+ token VARCHAR(64) NOT NULL, status VARCHAR(16) NOT NULL, requested_by VARCHAR(64) NOT NULL DEFAULT '',
+ requested_at BIGINT NOT NULL, delivered_by VARCHAR(128) NOT NULL DEFAULT '', delivered_at BIGINT NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_notify_retry_pending ON notify_retry(status, scope, requested_at);
+CREATE INDEX IF NOT EXISTS idx_notify_retry_cleanup ON notify_retry(requested_at);

@@ -45,6 +45,9 @@ message Target {
   int64 generation = 5;
   // 配置集已被撤销。为 true 时 version 与 sha256 为空，客户端必须清除内存快照并写入本地墓碑。
   bool revoked = 6;
+  // 手动重推令牌；普通配置变更目标为空。客户端在配置身份不变时收到新的非空令牌，
+  // 只重试当前失败的监听器回调，不重新拉取快照、不产生配置变更事件。
+  string notify_token = 7;
 }
 // 一个配置集的完整快照，也作为 SDK 的本地缓存格式。
 message Snapshot {

@@ -3122,6 +3122,28 @@ public final class Wire {
      * @return The revoked.
      */
     boolean getRevoked();
+
+    /**
+     * <pre>
+     * 手动重推令牌；普通配置变更目标为空。客户端在配置身份不变时收到新的非空令牌，
+     * 只重试当前失败的监听器回调，不重新拉取快照、不产生配置变更事件。
+     * </pre>
+     *
+     * <code>string notify_token = 7;</code>
+     * @return The notifyToken.
+     */
+    java.lang.String getNotifyToken();
+    /**
+     * <pre>
+     * 手动重推令牌；普通配置变更目标为空。客户端在配置身份不变时收到新的非空令牌，
+     * 只重试当前失败的监听器回调，不重新拉取快照、不产生配置变更事件。
+     * </pre>
+     *
+     * <code>string notify_token = 7;</code>
+     * @return The bytes for notifyToken.
+     */
+    com.google.protobuf.ByteString
+        getNotifyTokenBytes();
   }
   /**
    * <pre>
@@ -3142,6 +3164,7 @@ public final class Wire {
     private Target() {
       dataSetId_ = "";
       sha256_ = "";
+      notifyToken_ = "";
     }
 
     @java.lang.Override
@@ -3306,6 +3329,55 @@ public final class Wire {
       return revoked_;
     }
 
+    public static final int NOTIFY_TOKEN_FIELD_NUMBER = 7;
+    @SuppressWarnings("serial")
+    private volatile java.lang.Object notifyToken_ = "";
+    /**
+     * <pre>
+     * 手动重推令牌；普通配置变更目标为空。客户端在配置身份不变时收到新的非空令牌，
+     * 只重试当前失败的监听器回调，不重新拉取快照、不产生配置变更事件。
+     * </pre>
+     *
+     * <code>string notify_token = 7;</code>
+     * @return The notifyToken.
+     */
+    @java.lang.Override
+    public java.lang.String getNotifyToken() {
+      java.lang.Object ref = notifyToken_;
+      if (ref instanceof java.lang.String) {
+        return (java.lang.String) ref;
+      } else {
+        com.google.protobuf.ByteString bs = 
+            (com.google.protobuf.ByteString) ref;
+        java.lang.String s = bs.toStringUtf8();
+        notifyToken_ = s;
+        return s;
+      }
+    }
+    /**
+     * <pre>
+     * 手动重推令牌；普通配置变更目标为空。客户端在配置身份不变时收到新的非空令牌，
+     * 只重试当前失败的监听器回调，不重新拉取快照、不产生配置变更事件。
+     * </pre>
+     *
+     * <code>string notify_token = 7;</code>
+     * @return The bytes for notifyToken.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getNotifyTokenBytes() {
+      java.lang.Object ref = notifyToken_;
+      if (ref instanceof java.lang.String) {
+        com.google.protobuf.ByteString b = 
+            com.google.protobuf.ByteString.copyFromUtf8(
+                (java.lang.String) ref);
+        notifyToken_ = b;
+        return b;
+      } else {
+        return (com.google.protobuf.ByteString) ref;
+      }
+    }
+
     private byte memoizedIsInitialized = -1;
     @java.lang.Override
     public final boolean isInitialized() {
@@ -3338,6 +3410,9 @@ public final class Wire {
       if (revoked_ != false) {
         output.writeBool(6, revoked_);
       }
+      if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(notifyToken_)) {
+        com.google.protobuf.GeneratedMessageV3.writeString(output, 7, notifyToken_);
+      }
       getUnknownFields().writeTo(output);
     }
 
@@ -3369,6 +3444,9 @@ public final class Wire {
         size += com.google.protobuf.CodedOutputStream
           .computeBoolSize(6, revoked_);
       }
+      if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(notifyToken_)) {
+        size += com.google.protobuf.GeneratedMessageV3.computeStringSize(7, notifyToken_);
+      }
       size += getUnknownFields().getSerializedSize();
       memoizedSize = size;
       return size;
@@ -3396,6 +3474,8 @@ public final class Wire {
           != other.getGeneration()) return false;
       if (getRevoked()
           != other.getRevoked()) return false;
+      if (!getNotifyToken()
+          .equals(other.getNotifyToken())) return false;
       if (!getUnknownFields().equals(other.getUnknownFields())) return false;
       return true;
     }
@@ -3423,6 +3503,8 @@ public final class Wire {
       hash = (37 * hash) + REVOKED_FIELD_NUMBER;
       hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
           getRevoked());
+      hash = (37 * hash) + NOTIFY_TOKEN_FIELD_NUMBER;
+      hash = (53 * hash) + getNotifyToken().hashCode();
       hash = (29 * hash) + getUnknownFields().hashCode();
       memoizedHashCode = hash;
       return hash;
@@ -3564,6 +3646,7 @@ public final class Wire {
         sha256_ = "";
         generation_ = 0L;
         revoked_ = false;
+        notifyToken_ = "";
         return this;
       }
 
@@ -3614,6 +3697,9 @@ public final class Wire {
         }
         if (((from_bitField0_ & 0x00000020) != 0)) {
           result.revoked_ = revoked_;
+        }
+        if (((from_bitField0_ & 0x00000040) != 0)) {
+          result.notifyToken_ = notifyToken_;
         }
       }
 
@@ -3683,6 +3769,11 @@ public final class Wire {
         if (other.getRevoked() != false) {
           setRevoked(other.getRevoked());
         }
+        if (!other.getNotifyToken().isEmpty()) {
+          notifyToken_ = other.notifyToken_;
+          bitField0_ |= 0x00000040;
+          onChanged();
+        }
         this.mergeUnknownFields(other.getUnknownFields());
         onChanged();
         return this;
@@ -3739,6 +3830,11 @@ public final class Wire {
                 bitField0_ |= 0x00000020;
                 break;
               } // case 48
+              case 58: {
+                notifyToken_ = input.readStringRequireUtf8();
+                bitField0_ |= 0x00000040;
+                break;
+              } // case 58
               default: {
                 if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                   done = true; // was an endgroup tag
@@ -4080,6 +4176,103 @@ public final class Wire {
       public Builder clearRevoked() {
         bitField0_ = (bitField0_ & ~0x00000020);
         revoked_ = false;
+        onChanged();
+        return this;
+      }
+
+      private java.lang.Object notifyToken_ = "";
+      /**
+       * <pre>
+       * 手动重推令牌；普通配置变更目标为空。客户端在配置身份不变时收到新的非空令牌，
+       * 只重试当前失败的监听器回调，不重新拉取快照、不产生配置变更事件。
+       * </pre>
+       *
+       * <code>string notify_token = 7;</code>
+       * @return The notifyToken.
+       */
+      public java.lang.String getNotifyToken() {
+        java.lang.Object ref = notifyToken_;
+        if (!(ref instanceof java.lang.String)) {
+          com.google.protobuf.ByteString bs =
+              (com.google.protobuf.ByteString) ref;
+          java.lang.String s = bs.toStringUtf8();
+          notifyToken_ = s;
+          return s;
+        } else {
+          return (java.lang.String) ref;
+        }
+      }
+      /**
+       * <pre>
+       * 手动重推令牌；普通配置变更目标为空。客户端在配置身份不变时收到新的非空令牌，
+       * 只重试当前失败的监听器回调，不重新拉取快照、不产生配置变更事件。
+       * </pre>
+       *
+       * <code>string notify_token = 7;</code>
+       * @return The bytes for notifyToken.
+       */
+      public com.google.protobuf.ByteString
+          getNotifyTokenBytes() {
+        java.lang.Object ref = notifyToken_;
+        if (ref instanceof String) {
+          com.google.protobuf.ByteString b = 
+              com.google.protobuf.ByteString.copyFromUtf8(
+                  (java.lang.String) ref);
+          notifyToken_ = b;
+          return b;
+        } else {
+          return (com.google.protobuf.ByteString) ref;
+        }
+      }
+      /**
+       * <pre>
+       * 手动重推令牌；普通配置变更目标为空。客户端在配置身份不变时收到新的非空令牌，
+       * 只重试当前失败的监听器回调，不重新拉取快照、不产生配置变更事件。
+       * </pre>
+       *
+       * <code>string notify_token = 7;</code>
+       * @param value The notifyToken to set.
+       * @return This builder for chaining.
+       */
+      public Builder setNotifyToken(
+          java.lang.String value) {
+        if (value == null) { throw new NullPointerException(); }
+        notifyToken_ = value;
+        bitField0_ |= 0x00000040;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * 手动重推令牌；普通配置变更目标为空。客户端在配置身份不变时收到新的非空令牌，
+       * 只重试当前失败的监听器回调，不重新拉取快照、不产生配置变更事件。
+       * </pre>
+       *
+       * <code>string notify_token = 7;</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearNotifyToken() {
+        notifyToken_ = getDefaultInstance().getNotifyToken();
+        bitField0_ = (bitField0_ & ~0x00000040);
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * 手动重推令牌；普通配置变更目标为空。客户端在配置身份不变时收到新的非空令牌，
+       * 只重试当前失败的监听器回调，不重新拉取快照、不产生配置变更事件。
+       * </pre>
+       *
+       * <code>string notify_token = 7;</code>
+       * @param value The bytes for notifyToken to set.
+       * @return This builder for chaining.
+       */
+      public Builder setNotifyTokenBytes(
+          com.google.protobuf.ByteString value) {
+        if (value == null) { throw new NullPointerException(); }
+        checkByteStringIsUtf8(value);
+        notifyToken_ = value;
+        bitField0_ |= 0x00000040;
         onChanged();
         return this;
       }
@@ -4959,15 +5152,16 @@ public final class Wire {
       "B\027\n\025_notification_pending\"n\n\014ClientRepor" +
       "t\022\020\n\010instance\030\001 \001(\t\022\014\n\004boot\030\002 \001(\t\022,\n\rsub" +
       "scriptions\030\003 \003(\0132\025.kaer.v1.Subscription\022" +
-      "\020\n\010sequence\030\004 \001(\003\"u\n\006Target\022\023\n\013data_set_" +
-      "id\030\001 \001(\t\022\017\n\007version\030\002 \001(\003\022\020\n\010revision\030\003 " +
-      "\001(\003\022\016\n\006sha256\030\004 \001(\t\022\022\n\ngeneration\030\005 \001(\003\022" +
-      "\017\n\007revoked\030\006 \001(\010\"<\n\010Snapshot\022\037\n\006target\030\001" +
-      " \001(\0132\017.kaer.v1.Target\022\017\n\007content\030\002 \001(\0142v" +
-      "\n\014Distribution\0223\n\005Watch\022\025.kaer.v1.Client" +
-      "Report\032\017.kaer.v1.Target(\0010\001\0221\n\013GetSnapsh" +
-      "ot\022\017.kaer.v1.Target\032\021.kaer.v1.SnapshotB\034" +
-      "\n\024meepio.kaer.protocolB\004Wireb\006proto3"
+      "\020\n\010sequence\030\004 \001(\003\"\213\001\n\006Target\022\023\n\013data_set" +
+      "_id\030\001 \001(\t\022\017\n\007version\030\002 \001(\003\022\020\n\010revision\030\003" +
+      " \001(\003\022\016\n\006sha256\030\004 \001(\t\022\022\n\ngeneration\030\005 \001(\003" +
+      "\022\017\n\007revoked\030\006 \001(\010\022\024\n\014notify_token\030\007 \001(\t\"" +
+      "<\n\010Snapshot\022\037\n\006target\030\001 \001(\0132\017.kaer.v1.Ta" +
+      "rget\022\017\n\007content\030\002 \001(\0142v\n\014Distribution\0223\n" +
+      "\005Watch\022\025.kaer.v1.ClientReport\032\017.kaer.v1." +
+      "Target(\0010\001\0221\n\013GetSnapshot\022\017.kaer.v1.Targ" +
+      "et\032\021.kaer.v1.SnapshotB\034\n\024meepio.kaer.pro" +
+      "tocolB\004Wireb\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -4990,7 +5184,7 @@ public final class Wire {
     internal_static_kaer_v1_Target_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_kaer_v1_Target_descriptor,
-        new java.lang.String[] { "DataSetId", "Version", "Revision", "Sha256", "Generation", "Revoked", });
+        new java.lang.String[] { "DataSetId", "Version", "Revision", "Sha256", "Generation", "Revoked", "NotifyToken", });
     internal_static_kaer_v1_Snapshot_descriptor =
       getDescriptor().getMessageTypes().get(3);
     internal_static_kaer_v1_Snapshot_fieldAccessorTable = new

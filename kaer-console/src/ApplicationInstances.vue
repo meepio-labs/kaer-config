@@ -7,7 +7,8 @@ const total=ref(0), pages=ref(1), targetPage=ref(1)
 const pageSizes=[5,10,20,40,50,100], pageSize=ref(10)
 const statuses={ONLINE:'在线', OFFLINE:'离线'}
 const reasons={REPORT:'收到客户端上报', TIMEOUT:'心跳超时'}
-const deleting=ref(''), actionError=ref('')
+const deleting=ref(''), actionError=ref(''), actionNotice=ref('')
+const notifyRetrying=ref('')
 let generation=0, timer
 async function load() {
   const id=++generation
@@ -27,6 +28,7 @@ async function removeOffline(ip) {
   if (deleting.value || !window.confirm('删除离线实例 '+ip+'？该 IP 再次上报此配置集后将自动恢复。')) return
   deleting.value=ip
   actionError.value=''
+  actionNotice.value=''
   try {
     await props.request(endpoint+'/delete',{ip})
   } catch(e) {
@@ -34,6 +36,26 @@ async function removeOffline(ip) {
   } finally {
     deleting.value=''
     await load()
+  }
+}
+async function retryNotify(ip, session) {
+  const key=session ? ip+'/'+session.INSTANCE+'/'+session.BOOT : ip
+  if (notifyRetrying.value) return
+  notifyRetrying.value=key
+  actionError.value=''
+  actionNotice.value=''
+  try {
+    const payload=session ? {ip, instance:session.INSTANCE, boot:session.BOOT} : {ip}
+    const result=await props.request(endpoint+'/notify-retry', payload)
+    actionNotice.value=`已提交重新通知（${result.requested} 个会话），等待客户端回报`
+    if (session) await readSessions(sessionPage.value)
+    await load()
+  } catch(e) {
+    actionError.value=e.message
+    if (session) await readSessions(sessionPage.value)
+    else await load()
+  } finally {
+    notifyRetrying.value=''
   }
 }
 function goTo(next) {
@@ -130,6 +152,7 @@ function showLogs(ip) {
     <button class="action-info" @click="load">刷新</button>
   </div>
   <p v-if="actionError" role="alert">{{actionError}}</p>
+  <p v-if="actionNotice" role="status">{{actionNotice}}</p>
   <p v-if="error" role="alert">{{error}}</p>
   <div v-else-if="rows.length" class="scroll">
     <table><thead><tr><th>客户端 IP</th><th>状态</th><th>快照安装版本</th><th>最后上报</th><th>状态变化时间</th><th>操作</th></tr></thead>
@@ -137,6 +160,7 @@ function showLogs(ip) {
         <td><code>{{row.IP}}</code></td><td><span class="status-badge" :class="row.STATUS.toLowerCase()">{{statuses[row.STATUS]}}</span></td>
         <td><button class="version-link" :class="{mixed:row.STATUS==='ONLINE' && row.MIN_APPLIED!==row.MAX_APPLIED}" :aria-label="row.IP+' 会话详情：'+versionSummary(row)" @click="showSessions(row.IP)">{{versionSummary(row)}}</button></td><td>{{row.SEEN || '—'}}</td><td>{{row.CHANGED || '—'}}</td>
         <td class="instance-actions"><button class="action-info" @click="showLogs(row.IP)">查询上下线日志</button>
+          <button v-if="row.STATUS==='ONLINE' && row.NOTIFY_FAILED" class="action-info" :disabled="!!notifyRetrying" @click="retryNotify(row.IP)">{{notifyRetrying===row.IP?'提交中…':'重新通知'}}</button>
           <button class="action-delete" :disabled="row.STATUS!=='OFFLINE' || !!deleting" :title="row.STATUS==='ONLINE'?'仅离线实例可删除':undefined" @click="removeOffline(row.IP)">删除</button></td>
       </tr></tbody>
     </table>
@@ -157,7 +181,7 @@ function showLogs(ip) {
     <p v-if="sessionError" role="alert">{{sessionError}}</p>
     <p v-else-if="sessionLoading">正在读取会话…</p>
     <div v-else-if="sessionRows.length" class="scroll"><table>
-      <thead><tr><th>实例标识</th><th>启动会话</th><th>状态</th><th>已拉取</th><th>已安装</th><th>加载状态</th><th>已通知</th><th>通知状态</th><th>加载错误</th><th>最后上报</th></tr></thead>
+      <thead><tr><th>实例标识</th><th>启动会话</th><th>状态</th><th>已拉取</th><th>已安装</th><th>加载状态</th><th>已通知</th><th>通知状态</th><th>加载错误</th><th>最后上报</th><th>操作</th></tr></thead>
       <tbody><tr v-for="s in sessionRows" :key="JSON.stringify([s.INSTANCE,s.BOOT])">
         <td>{{s.INSTANCE}}</td><td><code>{{s.BOOT}}</code></td><td><span class="status-badge" :class="s.STATUS.toLowerCase()">{{statuses[s.STATUS]}}</span></td>
         <td>{{s.LOAD_STATE==='REVOKED' && !s.FETCHED ? '不适用' : version(s.FETCHED, s.LOAD_STATE==='REVOKED')}}</td><td>{{version(s.APPLIED, s.LOAD_STATE==='REVOKED')}}</td>
@@ -166,6 +190,7 @@ function showLogs(ip) {
         <td><span class="status-badge" :class="{offline:s.NOTIFY_FAILED_VERSION || s.NOTIFY_ERROR, pending:s.NOTIFICATION_PENDING && !s.NOTIFY_FAILED_VERSION && !s.NOTIFY_ERROR}">{{notificationLabel(s)}}</span>
           <small v-if="s.NOTIFY_FAILED_VERSION || s.NOTIFY_ERROR" class="notify-error">{{version(s.NOTIFY_FAILED_VERSION)}} {{s.NOTIFY_ERROR}}</small></td>
         <td>{{s.ERROR || '—'}}</td><td>{{s.SEEN}}</td>
+        <td><button v-if="s.STATUS==='ONLINE' && (s.NOTIFY_FAILED_VERSION || s.NOTIFY_ERROR)" class="action-info" :disabled="!!notifyRetrying" @click="retryNotify(sessionIp, s)">{{notifyRetrying===sessionIp+'/'+s.INSTANCE+'/'+s.BOOT?'提交中…':'重新通知'}}</button><span v-else>—</span></td>
       </tr></tbody></table></div>
     <p v-else class="empty">保留期内暂无会话回报</p>
     <footer><button :disabled="sessionLoading" @click="readSessions(sessionPage)">刷新</button>

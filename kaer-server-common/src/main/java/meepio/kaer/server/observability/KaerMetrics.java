@@ -178,6 +178,10 @@ public class KaerMetrics {
     private final Counter eventSyncExpired;
     /** 因丢事件、队列满或投递耗尽而生成的重同步提示次数。 */
     private final Counter eventSyncResync;
+    /** 分发节点成功认领并下发的手动通知重推请求数。 */
+    private final Counter notifyRetriesClaimed;
+    /** 超过有效期未被在线连接消费而标记过期的通知重推请求数。 */
+    private final Counter notifyRetriesExpired;
     /** 同一 IP 在续期节流窗口内已刷新，本次心跳跳过 subscription_ip 写入的次数。 */
     private final Counter presenceTouchesSkipped;
     /** 过期实例离线扫描执行的非空批次数。 */
@@ -313,6 +317,8 @@ public class KaerMetrics {
         eventSyncDuplicate = counter(registry, "kaer.distribution.event.sync.duplicate", "本节点因事件标识重复而跳过的跨节点分发事件数");
         eventSyncExpired = counter(registry, "kaer.distribution.event.sync.expired", "跨节点分发事件超过可投递年龄后被丢弃的次数");
         eventSyncResync = counter(registry, "kaer.distribution.event.sync.resync", "跨节点分发事件通道生成重同步提示的次数");
+        notifyRetriesClaimed = counter(registry, "kaer.distribution.notify.retry.claimed", "分发节点成功认领并下发的手动通知重推请求数");
+        notifyRetriesExpired = counter(registry, "kaer.distribution.notify.retry.expired", "超过有效期未被在线连接消费而标记过期的通知重推请求数");
         presenceTouchesSkipped = counter(registry, "kaer.instance.presence.touches.skipped", "续期节流窗口内跳过 subscription_ip 写入的心跳次数");
         instanceScanBatches = counter(registry, "kaer.instance.presence.scan.batches", "过期实例离线扫描执行的非空批次数");
         instanceScanOffline = counter(registry, "kaer.instance.presence.scan.offline", "过期实例离线扫描成功置为离线的地址数");
@@ -568,6 +574,10 @@ public class KaerMetrics {
     public void eventSyncExpired() { eventSyncExpired.increment(); }
     /** 对端事件通道生成一次重同步提示。 */
     public void eventSyncResync() { eventSyncResync.increment(); }
+    /** 分发节点成功认领并下发一条手动通知重推请求。 */
+    public void notifyRetryClaimed() { notifyRetriesClaimed.increment(); }
+    /** 一条或多条待消费重推请求因超过有效期被标记过期。 */
+    public void notifyRetriesExpired(int count) { if (count > 0) notifyRetriesExpired.increment(count); }
     /** 共享 IP 的在线地址仍在续期窗口内，本次心跳未重复写 subscription_ip。 */
     public void presenceTouchSkipped() { presenceTouchesSkipped.increment(); }
     /** 过期实例离线扫描完成一个非空批次。 */

@@ -62,6 +62,16 @@ public final class KaerClient implements AutoCloseable {
     private boolean sendQueued;
     private String connectionState = "STARTING";
     private final ConcurrentMap<String, Progress> progress = new ConcurrentHashMap<>();
+    /** 每个配置集最近处理过的服务端重推令牌，用于忽略重复下发的同一令牌。 */
+    private final Map<String, String> lastNotifyTokens = new HashMap<>();
+    /** 通知失败后的本地自动补偿策略；默认开启，指数退避并限制尝试次数。 */
+    private volatile boolean notifyRetryEnabled = true;
+    private volatile long notifyRetryBaseMillis = 2000L;
+    private volatile long notifyRetryMaxMillis = 60000L;
+    private volatile int notifyRetryMaxAttempts = 5;
+    /** 快退避预算耗尽后的慢速周期重试配置；默认开启并持续到回调成功或客户端关闭。 */
+    private volatile boolean notifyRetrySlowEnabled = true;
+    private volatile long notifyRetrySlowMillis = 60000L;
 
     /** 核心锁保护标量状态；batch 的失败调用只在单集串行队列上读写。 */
     private static final class Progress {
@@ -73,6 +83,11 @@ public final class KaerClient implements AutoCloseable {
         /** 版本 0 的撤销通知是否已经成功完成。 */
         boolean notifiedRevoked;
         Map<String,String> lastDelivered;
+        /** 最近一次交给业务通知的快照版本；重试成功时据此推进 notified，避免超前或写回旧版本。 */
+        long lastDeliveredVersion;
+        /** 已安排的自动补偿次数与尚未触发的任务。 */
+        int notifyRetryAttempts;
+        transient ScheduledFuture<?> notifyRetryTask;
         int pendingBaselines;
         String notifyError = "";
     }
@@ -102,13 +117,71 @@ public final class KaerClient implements AutoCloseable {
         return target != null && target.getRevoked();
     }
 
+    /** 配置通知失败后的本地自动补偿；关闭后仍可通过 retryNotifications 或服务端重推触发一次重试。 */
+    public synchronized KaerClient notifyRetryPolicy(boolean enabled, long baseDelayMillis, long maxDelayMillis, int maxAttempts) {
+        if (baseDelayMillis < 1 || maxDelayMillis < baseDelayMillis || maxAttempts < 1)
+            throw new IllegalArgumentException("invalid notify retry policy");
+        this.notifyRetryEnabled = enabled;
+        this.notifyRetryBaseMillis = baseDelayMillis;
+        this.notifyRetryMaxMillis = maxDelayMillis;
+        this.notifyRetryMaxAttempts = maxAttempts;
+        if (!enabled) {
+            for (Progress p : progress.values()) {
+                cancelNotifyRetryLocked(p);
+                p.notifyRetryAttempts = 0;
+            }
+        }
+        return this;
+    }
+
+    /** 配置快退避耗尽后的慢速周期重试；关闭后达到最大快试次数即停止自动补偿。 */
+    public synchronized KaerClient notifyRetrySlowPolicy(boolean enabled, long intervalMillis) {
+        if (intervalMillis < 1) throw new IllegalArgumentException("invalid notify slow retry interval");
+        this.notifyRetrySlowEnabled = enabled;
+        this.notifyRetrySlowMillis = intervalMillis;
+        if (!enabled) {
+            for (Progress p : progress.values()) {
+                cancelNotifyRetryLocked(p);
+                p.notifyRetryAttempts = 0;
+            }
+        }
+        return this;
+    }
+
+    /** 手动补偿一次当前配置集最近失败的接收者，并重置自动补偿计数。 */
     synchronized void retryNotifications(String id) {
         ensureOpen();
-        long version = installedVersion(id);
-        notifications.register(id, () -> {
-            progress.get(id).batch.retry();
-            notificationFinished(id, version);
-        });
+        requestNotifyRetry(id);
+    }
+
+    /** 在单集通知队列中重放失败接收者；重置计数并取消已排队的自动重试，避免重复执行。 */
+    private void requestNotifyRetry(String id) {
+        requestNotifyRetry(id, true);
+    }
+
+    /** 在单集通知队列中重放失败接收者；resetAttempts 为 true 时重置退避计数，服务端重推保留当前进度。 */
+    private void requestNotifyRetry(String id, boolean resetAttempts) {
+        synchronized (this) {
+            if (closed) return;
+            Progress p = progress.get(id);
+            if (p == null) return;
+            cancelNotifyRetryLocked(p);
+            if (resetAttempts) p.notifyRetryAttempts = 0;
+            notifications.register(id, () -> {
+                if (closed) return;
+                progress.get(id).batch.retry();
+                long version = progress.get(id).lastDeliveredVersion;
+                notificationFinished(id, version);
+            });
+        }
+    }
+
+    /** 取消某集尚未触发的自动补偿任务；调用方需持有客户端锁。 */
+    private void cancelNotifyRetryLocked(Progress p) {
+        if (p.notifyRetryTask != null) {
+            p.notifyRetryTask.cancel(false);
+            p.notifyRetryTask = null;
+        }
     }
 
     private synchronized void notificationFinished(String id, long version) {
@@ -121,10 +194,67 @@ public final class KaerClient implements AutoCloseable {
             p.notified = version;
             // 版本 0 只可能来自撤销状态；普通快照最小版本为 1。
             p.notifiedRevoked = version == 0 && isRevoked(id);
+            cancelNotifyRetryLocked(p);
+            p.notifyRetryAttempts = 0;
         } else {
             p.notifiedRevoked = false;
+            if (notifyRetryEnabled) scheduleNotifyRetryLocked(id, p);
+            else cancelNotifyRetryLocked(p);
         }
         report();
+    }
+
+    /** 在客户端锁内安排下一次本地补偿；同一配置集同时最多保留一个待触发任务。 */
+    private void scheduleNotifyRetryLocked(String id, Progress p) {
+        if (closed || p.notifyRetryTask != null) return;
+        long wait;
+        if (p.notifyRetryAttempts < notifyRetryMaxAttempts) {
+            long attempt = ++p.notifyRetryAttempts;
+            long delay = notifyRetryBaseMillis;
+            int shifts = Math.min((int) (attempt - 1), 10);
+            for (int i = 0; i < shifts && delay < notifyRetryMaxMillis; i++)
+                delay = Math.min(notifyRetryMaxMillis, delay * 2);
+            long jitter = ThreadLocalRandom.current().nextLong(Math.max(1L, delay / 4));
+            wait = Math.min(notifyRetryMaxMillis, delay + jitter);
+        } else if (notifyRetrySlowEnabled) {
+            // 快退避次数耗尽后转入慢速周期重试，直到回调成功、新版本覆盖或客户端关闭。
+            long jitter = ThreadLocalRandom.current().nextLong(Math.max(1L, notifyRetrySlowMillis / 10));
+            wait = notifyRetrySlowMillis + jitter;
+        } else {
+            return;
+        }
+        try {
+            p.notifyRetryTask = loop.schedule(() -> scheduleNotificationRetry(id), Math.max(1L, wait), TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException ignored) { }
+    }
+
+    /** 定时任务到点后在通知队列中重试失败接收者；若期间已成功或客户端关闭则跳过。 */
+    private void scheduleNotificationRetry(String id) {
+        synchronized (this) {
+            if (closed) return;
+            Progress p = progress.get(id);
+            if (p == null) return;
+            p.notifyRetryTask = null;
+            if (p.notifyError.isEmpty()) return;
+            notifications.register(id, () -> {
+                if (closed) return;
+                progress.get(id).batch.retry();
+                long version = progress.get(id).lastDeliveredVersion;
+                notificationFinished(id, version);
+            });
+        }
+    }
+
+    /** 重连后立即安排仍有失败回调的配置集做一次本地补偿，避免服务端不再重发相同目标时长期停滞。 */
+    private void retryFailedNotificationsAfterConnect() {
+        List<String> ids = new ArrayList<>();
+        synchronized (this) {
+            if (closed || !notifyRetryEnabled) return;
+            for (Map.Entry<String, Progress> entry : progress.entrySet()) {
+                if (!entry.getValue().notifyError.isEmpty()) ids.add(entry.getKey());
+            }
+        }
+        for (String id : ids) requestNotifyRetry(id);
     }
 
     private final EndpointRouter router;
@@ -438,6 +568,7 @@ public final class KaerClient implements AutoCloseable {
                 stream = connected;
                 report();
             }
+            retryFailedNotificationsAfterConnect();
         } catch (RuntimeException e) { disconnect(generation,Status.UNAVAILABLE); }
     }
     /** 将 gRPC 回调交给串行线程；关闭过程中执行器可能已拒绝新任务。 */
@@ -510,10 +641,14 @@ public final class KaerClient implements AutoCloseable {
             if (existing != null && Targets.sameDelivery(existing, t)) {
                 // 若连接切换期间先收到滞后目标，健康状态可能已被短暂标为失败；
                 // 收到与本地墓碑相同的当前目标时恢复为 REVOKED，避免状态永久停在失败。
-                boolean retryTombstone;
+                boolean retryTombstone, tokenRetry = false;
                 synchronized (this) {
                     if (closed) return;
                     retryTombstone = "TOMBSTONE_FAILED".equals(errors.get(dataSetId));
+                    if (!t.getNotifyToken().isEmpty() && !t.getNotifyToken().equals(lastNotifyTokens.get(dataSetId))) {
+                        lastNotifyTokens.put(dataSetId, t.getNotifyToken());
+                        tokenRetry = true;
+                    }
                 }
                 // 此前墓碑落盘失败时，重复收到当前撤销目标需要重试持久化，不能只清掉错误标记。
                 if (retryTombstone) cacheWriter.revoke(dataSetId, t, this::cacheRevokeFinished);
@@ -532,9 +667,24 @@ public final class KaerClient implements AutoCloseable {
                     }
                     if (changed) report();
                 }
+                if (tokenRetry) requestNotifyRetry(dataSetId, false);
                 return;
             }
             installRevocation(dataSetId, t);
+            return;
+        }
+        // 服务端手动重推不改变配置身份，只携带新的重推令牌；收到新令牌时在本地队列重试
+        // 当前失败的接收者，不重新拉取快照、不触发普通变更事件。
+        if (existing != null && Targets.sameDelivery(existing, t) && !t.getNotifyToken().isEmpty()) {
+            boolean retry;
+            synchronized (this) {
+                if (closed) return;
+                retry = !t.getNotifyToken().equals(lastNotifyTokens.get(dataSetId));
+                if (retry) lastNotifyTokens.put(dataSetId, t.getNotifyToken());
+            }
+            cancelFetchRetry(dataSetId);
+            adoptTarget(dataSetId, t);
+            if (retry) requestNotifyRetry(dataSetId, false);
             return;
         }
         // 已装入快照与目标摘要相同时，正文内容完全一致。此时只采纳新的目标元数据，
@@ -634,7 +784,7 @@ public final class KaerClient implements AutoCloseable {
         fetchRetryAttempts.remove(dataSetId);
         try {
             Wire.Snapshot snap = result.snapshot;
-            if (!requested.equals(snap.getTarget())) throw new SnapshotValidationException("TARGET_MISMATCH");
+            if (!Targets.sameIdentity(requested, snap.getTarget())) throw new SnapshotValidationException("TARGET_MISMATCH");
             // 到此仅说明已取回匹配的响应；校验摘要和执行业务应用回调都在 apply 内完成。
             router.healthy(currentEndpoint);
             synchronized (this) { fetched.put(dataSetId, requested.getVersion()); }
@@ -876,7 +1026,8 @@ public final class KaerClient implements AutoCloseable {
             p.installed = true;
             errors.remove(dataSetId);
             p.loads++;
-            if (!t.equals(active.put(dataSetId, t))) {
+            Wire.Target previous = active.put(dataSetId, t);
+            if (!Targets.sameIdentity(previous, t)) {
                 values.put(dataSetId, immutable);
                 notifications.submit(dataSetId, old, immutable, initial, t.getVersion());
                 report();
@@ -905,6 +1056,7 @@ public final class KaerClient implements AutoCloseable {
         }
         synchronized (this) {
             progress.get(dataSetId).lastDelivered = current;
+            progress.get(dataSetId).lastDeliveredVersion = version;
             notificationFinished(dataSetId, version);
         }
     }
@@ -955,6 +1107,7 @@ public final class KaerClient implements AutoCloseable {
             stream = null;
             previous = transport;
             transport = null;
+            for (Progress p : progress.values()) cancelNotifyRetryLocked(p);
         }
         // 先停止事件循环和网络通道，尽快取消在途 gRPC 拉取；随后在有限时间内刷写已接受的缓存任务，
         // 最后等待监听器回调退出，避免业务回调阻塞期间继续产生新的状态变更。
